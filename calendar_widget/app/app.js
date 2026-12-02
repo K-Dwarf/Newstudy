@@ -47,12 +47,22 @@ const state = {
 
 // ---------- 공통 ----------
 let toastTimer;
-function toast(msg, isError) {
+// action: { label, fn } 을 주면 알림 옆에 버튼(예: 되돌리기)을 붙이고 조금 더 오래 보여 줌
+function toast(msg, isError, action) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.replaceChildren(el('span', null, msg));
+  if (action) {
+    const b = el('button', 'toast-btn', action.label);
+    b.type = 'button';
+    b.onclick = () => {
+      t.classList.add('hidden');
+      action.fn();
+    };
+    t.append(b);
+  }
   t.className = 'toast' + (isError ? ' error' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), isError ? 5000 : 2200);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), action ? 7000 : isError ? 5000 : 2200);
 }
 
 async function call(fn, ...args) {
@@ -246,6 +256,8 @@ function setSel(day) {
 
 // ---------- 그리기 ----------
 function render() {
+  // 일정을 끄는 중에는 다시 그리지 않음 (끌던 요소가 사라지면 끌기가 꼬임). 끝나면 그림
+  if (typeof dragEv !== 'undefined' && dragEv) { renderPending = true; return; }
   renderView();
   // 날짜에 붙인 스티커는 달력을 다시 그릴 때마다 위치를 다시 계산 (decor-ui.js)
   if (typeof renderStickers === 'function') renderStickers();
@@ -324,6 +336,7 @@ function chip(ev, day) {
     else lead = '… ';
   }
   const c = el('div', 'chip' + (ev.allDay ? '' : ' timed'), lead + ev.title);
+  wireEv(c, ev);
   c.style.setProperty('--c', colorOf(ev));
   if (ev.allDay) {
     c.style.background = colorOf(ev);
@@ -527,6 +540,8 @@ function renderMonth(view) {
       b.style.color = textOn(colorOf(ev));
       b.title = `${ev.title}\n${rangeText(ev)}`;
       b.onclick = (e) => { e.stopPropagation(); openEvent(ev); };
+      wireEv(b, ev);
+      b.dataset.grab = days[m.s]; // 막대를 잡으면 이 주의 첫 칸 날짜를 잡은 것으로 봄
       bars.append(b);
     }
   }
@@ -551,6 +566,7 @@ function renderRangeZoom(view) {
     const day = addDays(from, i);
     const w = dowOf(day);
     const cell = el('div', 'rz-cell' + (day === state.today ? ' today' : '') + (day === state.sel ? ' sel' : ''));
+    cell.dataset.day = day;
     const red = w === 0 || isRedDay(day);
     const dh = el('div', 'day-head rz-dh' + (day === state.today ? ' today' : red ? ' sun' : w === 6 ? ' sat' : ''));
     dh.dataset.day = day;
@@ -566,6 +582,7 @@ function renderRangeZoom(view) {
     if (!list.length) cell.append(el('div', 'empty', '일정 없음'));
     for (const ev of list) {
       const row = el('div', 'rz-ev' + (ev.endMs < Date.now() ? ' past' : ''));
+      wireEv(row, ev);
       row.style.setProperty('--c', colorOf(ev));
       row.append(el('div', 'time', timeText(ev, day)));
       row.append(el('div', 'title', ev.title));
@@ -639,10 +656,16 @@ function dayList(container, day) {
   head.append(add);
   container.append(head);
   const list = eventsOn(day);
-  if (!list.length) container.append(el('div', 'empty', '일정 없음'));
+  if (!list.length) {
+    const empty = el('div', 'empty', '일정 없음');
+    empty.dataset.day = day; // 일정을 끌어다 놓을 수 있게
+    container.append(empty);
+  }
   const now = Date.now();
   for (const ev of list) {
     const row = el('div', 'ev' + (ev.endMs < now ? ' past' : ''));
+    row.dataset.day = day;
+    wireEv(row, ev);
     row.style.setProperty('--c', colorOf(ev));
     row.append(el('div', 'time', timeText(ev, day)));
     const body = el('div', 'title');
@@ -942,6 +965,8 @@ function refreshSettings() {
     $('#optPinDesktop').disabled = !state.prefs.pinSupported;
     $('#optPinDesktop').parentElement.title = state.prefs.pinSupported ? '' : '윈도우에서만 쓸 수 있습니다.';
     $('#optHolidays').checked = state.prefs.showHolidays;
+    const us = String(state.prefs.uiScale ?? 'auto');
+    $('#optUiScale').value = [...$('#optUiScale').options].some((o) => o.value === us) ? us : '';
     applyLookPrefs();
   }
   $('#btnPin').classList.toggle('on', !!state.prefs?.alwaysOnTop);
@@ -1046,6 +1071,228 @@ async function renderCalList() {
     box.append(el('p', 'note', '다른 캘린더를 보려면 로그아웃 후 다시 로그인해서 "캘린더 보기" 권한을 허용해 주세요.'));
   }
 }
+
+// ---------- 일정 옮기기 · 복사 (끌어다 놓기, 오른쪽 클릭) ----------
+const evOf = new WeakMap(); // 화면의 일정 요소 → 일정
+let dragEv = null; // 끌고 있는 일정
+let clip = null; // 잘라내기/복사해 둔 일정 { ev, mode: 'cut' | 'copy' }
+
+// 일정 요소에 끌기·오른쪽 클릭을 붙임
+function wireEv(node, ev) {
+  evOf.set(node, ev);
+  node.classList.add('evnode');
+  node.draggable = true;
+}
+
+// ev 를 targetDay 로 옮겼을 때의 날짜 (기간·시간은 그대로)
+function datesOn(ev, targetDay) {
+  const diff = dayDiff(ev.startDate, targetDay);
+  return {
+    allDay: ev.allDay,
+    startDate: targetDay,
+    endDate: addDays(ev.endDate, diff),
+    startTime: ev.startTime || '',
+    endTime: ev.endTime || '',
+  };
+}
+const datesOf = (ev) => ({ allDay: ev.allDay, startDate: ev.startDate, endDate: ev.endDate, startTime: ev.startTime || '', endTime: ev.endTime || '' });
+
+function refreshAfterEdit() {
+  load();
+  if (state.search.open && state.search.results) runSearch();
+}
+
+async function moveTo(ev, day) {
+  if (!state.status?.connected) return toast('먼저 구글 캘린더를 연결해 주세요.', true);
+  if (day === ev.startDate) return;
+  if (!canEditEv(ev)) return toast('보기 전용 캘린더의 일정이라 옮길 수 없습니다. 복사는 됩니다 (오른쪽 클릭 → 복사).', true);
+  const before = datesOf(ev);
+  const calId = ev.calendarId || 'primary';
+  try {
+    await call(cal.move, ev.id, calId, datesOn(ev, day));
+    refreshAfterEdit();
+    toast(`"${ev.title}" → ${koDate(day)}${ev.recurring ? ' (반복 일정은 이 날짜 것만)' : ''}`, false, {
+      label: '되돌리기',
+      fn: async () => {
+        try {
+          await call(cal.move, ev.id, calId, before);
+          toast('되돌렸습니다.');
+          refreshAfterEdit();
+        } catch (e) {
+          toast(e.message, true);
+        }
+      },
+    });
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function copyTo(ev, day) {
+  if (!state.status?.connected) return toast('먼저 구글 캘린더를 연결해 주세요.', true);
+  try {
+    const made = await call(cal.copy, ev.id, ev.calendarId || 'primary', datesOn(ev, day));
+    refreshAfterEdit();
+    toast(`"${ev.title}" 복사 → ${koDate(day)}`, false, {
+      label: '되돌리기',
+      fn: async () => {
+        try {
+          await call(cal.remove, made.id, 'primary');
+          toast('복사본을 지웠습니다.');
+          refreshAfterEdit();
+        } catch (e) {
+          toast(e.message, true);
+        }
+      },
+    });
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// 끌어다 놓기: 일정을 다른 날짜 칸(월·기간 크게 보기)이나 날짜 제목(주·일 목록)에 놓음. Ctrl 을 누른 채 놓으면 복사
+const dropDayOf = (t) => t?.closest?.('.cell[data-day], .rz-cell[data-day], .day-head[data-day], .ev[data-day], .empty[data-day]');
+const DRAG_TYPE = 'application/x-calendar-widget-event'; // 이 위젯에서 시작한 끌기인지 확인용
+let grabOffset = 0; // 여러 날 일정의 가운데를 잡았을 때, 잡은 날짜가 시작일에서 며칠 뒤인지
+let renderPending = false; // 끄는 중에 다시 그리기가 오면 끝난 뒤로 미룸
+function endEvDrag() {
+  dragEv = null;
+  document.body.classList.remove('ev-dragging');
+  document.querySelectorAll('.drop-on').forEach((n) => n.classList.remove('drop-on'));
+  if (renderPending) { renderPending = false; render(); }
+}
+document.addEventListener('dragstart', (e) => {
+  const n = e.target.closest?.('.evnode');
+  const ev = n && evOf.get(n);
+  if (!ev) return;
+  dragEv = ev;
+  drag = null; // 기간 고르기 끌기와 겹치지 않게
+  const grabDay = n.dataset.grab || n.dataset.day || n.closest('[data-day]')?.dataset.day || ev.startDate;
+  grabOffset = Math.max(0, dayDiff(ev.startDate, grabDay));
+  e.dataTransfer.effectAllowed = 'copyMove';
+  e.dataTransfer.setData('text/plain', ev.title);
+  e.dataTransfer.setData(DRAG_TYPE, '1');
+  // 끌기가 시작된 뒤에 표시 (dragstart 안에서 바로 바꾸면 끌기가 취소될 수 있음)
+  setTimeout(() => { if (dragEv) document.body.classList.add('ev-dragging'); }, 0);
+});
+// 원본 요소가 이미 지워졌어도 끝을 잡도록 캡처 단계에서 받음
+window.addEventListener('dragend', endEvDrag, true);
+document.addEventListener('dragover', (e) => {
+  if (!dragEv) return;
+  if (!e.dataTransfer.types.includes(DRAG_TYPE)) return endEvDrag(); // 다른 곳에서 끌어온 것
+  const t = dropDayOf(e.target);
+  document.querySelectorAll('.drop-on').forEach((n) => n !== t && n.classList.remove('drop-on'));
+  if (!t) return;
+  e.preventDefault();
+  const copy = e.ctrlKey || !canEditEv(dragEv);
+  e.dataTransfer.dropEffect = copy ? 'copy' : 'move';
+  t.classList.add('drop-on');
+  t.classList.toggle('drop-copy', copy);
+});
+document.addEventListener('drop', (e) => {
+  if (!dragEv) return;
+  const t = dropDayOf(e.target);
+  if (!t || !e.dataTransfer.types.includes(DRAG_TYPE)) return endEvDrag();
+  e.preventDefault();
+  const ev = dragEv;
+  // 잡은 날짜가 놓은 날짜에 오도록 시작일을 맞춤
+  const day = addDays(t.dataset.day, -grabOffset);
+  endEvDrag();
+  if (e.ctrlKey || !canEditEv(ev)) copyTo(ev, day);
+  else moveTo(ev, day);
+});
+
+// 오른쪽 클릭 메뉴
+const menu = $('#ctxMenu');
+function closeMenu() { menu.classList.add('hidden'); }
+function showMenu(x, y, items) {
+  menu.replaceChildren();
+  for (const it of items) {
+    if (it === '-') { menu.append(el('div', 'ctx-sep')); continue; }
+    const b = el('button', 'ctx-item' + (it.danger ? ' danger' : ''), it.label);
+    b.type = 'button';
+    b.disabled = !!it.disabled;
+    if (it.hint) b.title = it.hint;
+    b.onclick = () => { closeMenu(); it.fn(); };
+    menu.append(b);
+  }
+  menu.classList.remove('hidden');
+  // 창 밖으로 나가지 않게
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + 'px';
+  menu.querySelector('button:not(:disabled)')?.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) closeMenu(); });
+window.addEventListener('blur', closeMenu);
+menu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); }
+  const list = [...menu.querySelectorAll('button:not(:disabled)')];
+  const i = list.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
+});
+
+// 날짜 고르기 팝업 (메뉴의 "다른 날짜로…")
+let pickFor = null;
+function pickDate(ev, mode) {
+  pickFor = { ev, mode };
+  const inp = $('#pickDate');
+  inp.value = ev.startDate;
+  try { inp.showPicker(); } catch { inp.focus(); }
+}
+$('#pickDate').onchange = (e) => {
+  const v = e.target.value;
+  const p = pickFor;
+  pickFor = null;
+  if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+  if (p.mode === 'copy') copyTo(p.ev, v);
+  else moveTo(p.ev, v);
+};
+
+function short(t) { return t.length > 14 ? t.slice(0, 13) + '…' : t; }
+
+document.addEventListener('contextmenu', (e) => {
+  if (dlg.open || $('#settingsDlg').open || document.body.classList.contains('editing')) return;
+  const n = e.target.closest?.('.evnode');
+  const ev = n && evOf.get(n);
+  if (ev) {
+    e.preventDefault();
+    const ro = !canEditEv(ev);
+    const roHint = '보기 전용 캘린더의 일정입니다';
+    showMenu(e.clientX, e.clientY, [
+      { label: ro ? '자세히 보기' : '수정…', fn: () => openEvent(ev) },
+      '-',
+      { label: '다른 날짜로 옮기기…', disabled: ro, hint: ro ? roHint : '', fn: () => pickDate(ev, 'move') },
+      { label: '다른 날짜로 복사…', fn: () => pickDate(ev, 'copy') },
+      { label: '하루 뒤로 (+1일)', disabled: ro, fn: () => moveTo(ev, addDays(ev.startDate, 1)) },
+      { label: '하루 앞으로 (-1일)', disabled: ro, fn: () => moveTo(ev, addDays(ev.startDate, -1)) },
+      { label: '일주일 뒤로 (+7일)', disabled: ro, fn: () => moveTo(ev, addDays(ev.startDate, 7)) },
+      '-',
+      { label: '잘라내기 (날짜에서 붙여넣기)', disabled: ro, fn: () => { clip = { ev, mode: 'cut' }; toast(`"${short(ev.title)}" 잘라냄 · 옮길 날짜를 오른쪽 클릭 → 붙여넣기`); } },
+      { label: '복사하기 (날짜에서 붙여넣기)', fn: () => { clip = { ev, mode: 'copy' }; toast(`"${short(ev.title)}" 복사함 · 넣을 날짜를 오른쪽 클릭 → 붙여넣기`); } },
+      '-',
+      { label: '삭제', danger: true, disabled: ro, fn: () => { openEvent(ev); $('#btnDelete').click(); } },
+    ]);
+    return;
+  }
+  const d = dropDayOf(e.target);
+  if (d) {
+    e.preventDefault();
+    const day = d.dataset.day;
+    const items = [{ label: `${koDate(day)}에 새 일정…`, fn: () => openEvent(null, day) }];
+    if (clip) {
+      items.push('-', {
+        label: `${clip.mode === 'cut' ? '여기로 옮기기' : '여기에 붙여넣기'}: ${short(clip.ev.title)}`,
+        fn: () => {
+          const c = clip;
+          if (c.mode === 'cut') { clip = null; moveTo(c.ev, day); } else copyTo(c.ev, day);
+        },
+      }, { label: '붙여넣기 취소', fn: () => { clip = null; } });
+    }
+    showMenu(e.clientX, e.clientY, items);
+  }
+});
 
 // ---------- 상단 버튼 / 탭 ----------
 $('#btnPin').onclick = () => setOnTop(!state.prefs.alwaysOnTop);
@@ -1176,10 +1423,54 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'F5') load();
 });
 
+// ---------- 글자·화면 크기 (창이 크면 함께 키움) ----------
+// 기준: 460×600 창에서 100%. "자동"은 창 크기를 보고 100%~180% 사이로 맞춤
+function wantedScale() {
+  const v = state.prefs?.uiScale ?? 'auto';
+  const n = Number(v);
+  if (v !== 'auto' && Number.isFinite(n)) return n;
+  // 확대 배율과 상관없는 실제 창 크기 (innerWidth 는 배율에 따라 바뀌어 두 배율 사이를 오갈 수 있음)
+  const w = window.outerWidth;
+  const h = window.outerHeight;
+  const f = Math.min(w / 760, h / 700); // 1581×954 창 → 약 135%
+  return Math.max(1, Math.min(1.8, Math.round(f * 20) / 20));
+}
+function applyScale() {
+  const f = wantedScale();
+  if (Math.abs(f - cal.getZoom()) < 0.001) return false;
+  cal.setZoom(f);
+  return true;
+}
+$('#optUiScale').onchange = async (e) => {
+  const v = e.target.value;
+  try {
+    state.prefs.uiScale = await call(cal.setUiScale, v);
+  } catch (err) {
+    toast(err.message, true);
+  }
+  applyScale();
+};
+// Ctrl + 마우스 휠로 크기 조절 (설정에 저장)
+let wheelSaveT;
+window.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const cur = cal.getZoom();
+  const next = Math.max(0.8, Math.min(2.5, Math.round((cur + (e.deltaY < 0 ? 0.05 : -0.05)) * 20) / 20));
+  if (next === cur) return;
+  state.prefs.uiScale = next;
+  cal.setZoom(next);
+  $('#optUiScale').value = [...$('#optUiScale').options].some((o) => Number(o.value) === next) ? String(next) : '';
+  clearTimeout(wheelSaveT);
+  wheelSaveT = setTimeout(() => call(cal.setUiScale, next).catch(() => {}), 400);
+  toast(`화면 크기 ${Math.round(next * 100)}%`);
+}, { passive: false });
+
 let resizeT;
 window.addEventListener('resize', () => {
   clearTimeout(resizeT);
   resizeT = setTimeout(() => {
+    if (applyScale()) return; // 크기가 바뀌면 resize 가 한 번 더 와서 그때 다시 그림
     if (state.view === 'month') render();
     renderDecor();
   }, 120);
@@ -1206,6 +1497,7 @@ window.addEventListener('DOMContentLoaded', async function init() {
   state.prefs = await call(cal.prefs).catch(() => ({ alwaysOnTop: false, opacity: 1, bgOpacity: 0.92, autostart: false, showHolidays: true }));
   if (state.prefs.demo) $('#modeTag').classList.remove('hidden');
   cal.onPrefs((p) => { state.prefs = p; refreshSettings(); });
+  applyScale();
   state.decor = await call(cal.decorGet).catch(() => ({ background: null, stickers: [] }));
   renderDecor();
   refreshSettings();

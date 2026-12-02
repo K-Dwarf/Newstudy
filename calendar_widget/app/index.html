@@ -134,6 +134,10 @@
     </div>
   </div>
 
+  <!-- 일정 오른쪽 클릭 메뉴 -->
+  <div id="ctxMenu" class="ctx hidden" role="menu"></div>
+  <input type="date" id="pickDate" class="jump-fixed" tabindex="-1" aria-hidden="true">
+
   <div id="grip" title="끌어서 크기 조절"></div>
   <div id="toast" class="toast hidden"></div>
 
@@ -198,6 +202,18 @@
       </section>
       <section class="box">
         <div class="box-title">위젯</div>
+        <label class="inline">글자·화면 크기
+          <select id="optUiScale">
+            <option value="auto">자동 (창 크기에 맞춤)</option>
+            <option value="1">100%</option>
+            <option value="1.15">115%</option>
+            <option value="1.3">130%</option>
+            <option value="1.5">150%</option>
+            <option value="1.75">175%</option>
+            <option value="2">200%</option>
+          </select>
+        </label>
+        <p class="note">위젯 창을 크게 쓰면 "자동"이 글자와 칸을 함께 키워 줍니다. Ctrl + 마우스 휠로도 바꿀 수 있습니다.</p>
         <label class="check"><input type="checkbox" id="optHolidays"> 대한민국 공휴일 표시</label>
         <label class="check"><input type="checkbox" id="optAutostart"> 윈도우 시작 시 자동 실행</label>
         <label class="check"><input type="checkbox" id="optPinDesktop"> 바탕화면에 고정 (다른 창보다 항상 뒤, Win+D에도 유지)</label>

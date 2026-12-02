@@ -48,6 +48,7 @@ function prefs() {
     showHolidays: s.showHolidays !== false,
     readable: s.readable !== false,
     calendars: shownCalendars(),
+    uiScale: s.uiScale === undefined ? 'auto' : s.uiScale,
     pinDesktop: pinned,
     pinSupported: pin.supported(),
     autostart: app.getLoginItemSettings().openAtLogin,
@@ -264,6 +265,16 @@ handle('cal:calendarColor', () => backend.calendarColor());
 handle('cal:holidays', (timeMin, timeMax) => backend.listHolidays(String(timeMin), String(timeMax)));
 handle('cal:create', (input) => backend.createEvent(input));
 handle('cal:update', (id, input, calId) => backend.updateEvent(String(id), input, calId ? String(calId) : 'primary'));
+// 일정 옮기기·복사: 날짜 값만 받아서 넘김 (형식 검사는 eventFormat.validate)
+const datesArg = (d) => ({
+  allDay: !!d?.allDay,
+  startDate: String(d?.startDate || ''),
+  endDate: String(d?.endDate || ''),
+  startTime: String(d?.startTime || ''),
+  endTime: String(d?.endTime || ''),
+});
+handle('cal:move', (id, calId, dates) => backend.moveEvent(String(id), calId ? String(calId) : 'primary', datesArg(dates)));
+handle('cal:copy', (id, calId, dates) => backend.copyEvent(String(id), calId ? String(calId) : 'primary', datesArg(dates)));
 handle('cal:delete', (id, calId) => backend.deleteEvent(String(id), calId ? String(calId) : 'primary'));
 
 handle('app:prefs', () => prefs());
@@ -274,6 +285,11 @@ handle('app:setAutostart', (on) => {
 handle('app:setCalendars', (ids) => {
   const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x).slice(0, 20) : [];
   return store.saveSettings({ calendars: list.length ? list : ['primary'] }).calendars;
+});
+handle('app:setUiScale', (v) => {
+  const n = Number(v);
+  const val = v === 'auto' ? 'auto' : Number.isFinite(n) ? Math.min(2.5, Math.max(0.8, n)) : 'auto';
+  return store.saveSettings({ uiScale: val }).uiScale;
 });
 handle('app:setShowHolidays', (on) => store.saveSettings({ showHolidays: !!on }).showHolidays);
 handle('win:alwaysOnTop', (on) => {

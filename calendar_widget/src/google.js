@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { shell } = require('electron');
 const store = require('./store');
-const { toGoogleBody, fromGoogleEvent } = require('./eventFormat');
+const { toGoogleBody, toTimeBody, copyBody, fromGoogleEvent } = require('./eventFormat');
 
 // calendar.events   : 내 일정 보기/추가/수정/삭제
 // calendar.readonly : 공개 캘린더(대한민국 공휴일) 읽기
@@ -431,6 +431,19 @@ async function updateEvent(id, input, calId) {
   return { ...fromGoogleEvent(ev), calendarId: calId || 'primary' };
 }
 
+// 날짜만 바꿔 옮김 (제목·메모·알림·색은 그대로). 반복 일정은 이 날짜 것만
+async function moveEvent(id, calId, dates) {
+  const ev = await api('PATCH', `${eventsUrl(calId)}/${encodeURIComponent(id)}`, toTimeBody(dates));
+  return { ...fromGoogleEvent(ev), calendarId: calId || 'primary' };
+}
+
+// 같은 내용으로 다른 날짜에 복사 (복사본은 항상 기본 캘린더에 한 번짜리 일정으로)
+async function copyEvent(id, calId, dates) {
+  const orig = await api('GET', `${eventsUrl(calId)}/${encodeURIComponent(id)}`);
+  const ev = await api('POST', API, stripNulls(copyBody(orig, dates)));
+  return { ...fromGoogleEvent(ev), calendarId: 'primary' };
+}
+
 async function deleteEvent(id, calId) {
   await api('DELETE', `${eventsUrl(calId)}/${encodeURIComponent(id)}`);
   return true;
@@ -450,5 +463,7 @@ module.exports = {
   calendarColor,
   createEvent,
   updateEvent,
+  moveEvent,
+  copyEvent,
   deleteEvent,
 };

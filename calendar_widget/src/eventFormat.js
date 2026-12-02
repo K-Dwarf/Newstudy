@@ -47,20 +47,29 @@ function validate(input) {
   if (input.allDay ? e < s : e <= s) throw new Error('끝나는 시간이 시작 시간보다 뒤여야 합니다.');
 }
 
+// 날짜·시간만 구글 모양으로 ({ start, end }). 일정 옮기기·복사에서도 씀
+function toTimeBody(input) {
+  validate({ ...input, title: 'x' });
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (input.allDay) {
+    return {
+      start: { date: input.startDate, dateTime: null, timeZone: null },
+      end: { date: addDays(input.endDate, 1), dateTime: null, timeZone: null },
+    };
+  }
+  return {
+    start: { dateTime: localDateTime(input.startDate, input.startTime), timeZone: tz, date: null },
+    end: { dateTime: localDateTime(input.endDate, input.endTime), timeZone: tz, date: null },
+  };
+}
+
 function toGoogleBody(input) {
   validate(input);
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const body = {
     summary: input.title.trim(),
     description: input.description || '',
+    ...toTimeBody(input),
   };
-  if (input.allDay) {
-    body.start = { date: input.startDate, dateTime: null, timeZone: null };
-    body.end = { date: addDays(input.endDate, 1), dateTime: null, timeZone: null };
-  } else {
-    body.start = { dateTime: localDateTime(input.startDate, input.startTime), timeZone: tz, date: null };
-    body.end = { dateTime: localDateTime(input.endDate, input.endTime), timeZone: tz, date: null };
-  }
   if (input.reminder === 'keep') {
     // 구글에서 여러 개·이메일 알림을 정해 둔 일정: 알림은 건드리지 않음 (PATCH 에서 빠진 항목은 그대로 유지됨)
   } else if (input.reminder === 'none') {
@@ -134,4 +143,14 @@ function minutesText(m) {
   return `${n}분 전`;
 }
 
-module.exports = { toGoogleBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };
+// 복사본에 그대로 옮겨 쓸 원본 일정 항목 (반복 규칙·참석자·회의 링크는 빼고 한 번짜리로 복사)
+function copyBody(orig, dates) {
+  const body = { summary: orig.summary || '', ...toTimeBody(dates) };
+  for (const k of ['description', 'location', 'colorId', 'transparency', 'visibility']) {
+    if (orig[k] != null && orig[k] !== '') body[k] = orig[k];
+  }
+  if (orig.reminders) body.reminders = orig.reminders;
+  return body;
+}
+
+module.exports = { toGoogleBody, toTimeBody, copyBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };

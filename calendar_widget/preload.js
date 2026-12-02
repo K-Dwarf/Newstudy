@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 const call = (ch) => (...args) => ipcRenderer.invoke(ch, ...args);
 
@@ -18,9 +18,14 @@ contextBridge.exposeInMainWorld('cal', {
   create: call('cal:create'),
   update: call('cal:update'),
   remove: call('cal:delete'),
+  move: call('cal:move'),
+  copy: call('cal:copy'),
+  setZoom: (f) => webFrame.setZoomFactor(Math.min(2.5, Math.max(0.8, Number(f) || 1))),
+  getZoom: () => webFrame.getZoomFactor(),
   prefs: call('app:prefs'),
   setAutostart: call('app:setAutostart'),
   setShowHolidays: call('app:setShowHolidays'),
+  setUiScale: call('app:setUiScale'),
   setAlwaysOnTop: call('win:alwaysOnTop'),
   setPinDesktop: call('win:pinDesktop'),
   setOpacity: call('win:opacity'),
