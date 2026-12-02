@@ -61,7 +61,9 @@ function toGoogleBody(input) {
     body.start = { dateTime: localDateTime(input.startDate, input.startTime), timeZone: tz, date: null };
     body.end = { dateTime: localDateTime(input.endDate, input.endTime), timeZone: tz, date: null };
   }
-  if (input.reminder === 'none') {
+  if (input.reminder === 'keep') {
+    // 구글에서 여러 개·이메일 알림을 정해 둔 일정: 알림은 건드리지 않음 (PATCH 에서 빠진 항목은 그대로 유지됨)
+  } else if (input.reminder === 'none') {
     body.reminders = { useDefault: false, overrides: [] };
   } else if (input.reminder === 'default' || input.reminder == null || input.reminder === '') {
     body.reminders = { useDefault: true };
@@ -94,9 +96,16 @@ function fromGoogleEvent(ev) {
     endMs = e.getTime();
   }
   let reminder = 'default';
+  let reminderText = '';
   if (ev.reminders && ev.reminders.useDefault === false) {
-    const o = (ev.reminders.overrides || [])[0];
-    reminder = o ? o.minutes : 'none';
+    const list = ev.reminders.overrides || [];
+    if (list.length > 1 || (list[0] && list[0].method !== 'popup')) {
+      // 위젯 화면에서는 알림을 하나(팝업)만 고를 수 있으므로, 이런 일정은 알림을 그대로 둠
+      reminder = 'keep';
+      reminderText = list.map((o) => `${o.method === 'email' ? '이메일' : '팝업'} ${minutesText(o.minutes)}`).join(', ');
+    } else {
+      reminder = list[0] ? list[0].minutes : 'none';
+    }
   }
   return {
     id: ev.id,
@@ -113,7 +122,16 @@ function fromGoogleEvent(ev) {
     htmlLink: ev.htmlLink || null,
     recurring: !!ev.recurringEventId,
     reminder,
+    reminderText,
   };
+}
+
+function minutesText(m) {
+  const n = Number(m) || 0;
+  if (n === 0) return '시작할 때';
+  if (n % 1440 === 0) return `${n / 1440}일 전`;
+  if (n % 60 === 0) return `${n / 60}시간 전`;
+  return `${n}분 전`;
 }
 
 module.exports = { toGoogleBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };

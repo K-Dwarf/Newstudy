@@ -47,6 +47,7 @@ function prefs() {
     bgOpacity: Number.isFinite(Number(s.bgOpacity)) ? Number(s.bgOpacity) : 0.92,
     showHolidays: s.showHolidays !== false,
     readable: s.readable !== false,
+    calendars: shownCalendars(),
     pinDesktop: pinned,
     pinSupported: pin.supported(),
     autostart: app.getLoginItemSettings().openAtLogin,
@@ -54,6 +55,12 @@ function prefs() {
     demo: DEMO,
     version: app.getVersion(),
   };
+}
+
+// 위젯에 함께 보여 줄 구글 캘린더 (설정에서 고름, 기본은 내 기본 캘린더만)
+function shownCalendars() {
+  const c = store.getSettings().calendars;
+  return Array.isArray(c) && c.length ? c : ['primary'];
 }
 
 function notifyPrefs() {
@@ -250,17 +257,23 @@ handle('cal:importClient', async () => {
 handle('cal:clearClient', () => backend.clearClient());
 handle('cal:login', () => backend.login());
 handle('cal:logout', () => backend.logout());
-handle('cal:list', (timeMin, timeMax) => backend.listEvents(String(timeMin), String(timeMax)));
+handle('cal:list', (timeMin, timeMax) => backend.listEvents(String(timeMin), String(timeMax), shownCalendars()));
+handle('cal:search', (text) => backend.searchEvents(String(text || ''), shownCalendars()));
+handle('cal:calendars', () => backend.listCalendars());
 handle('cal:calendarColor', () => backend.calendarColor());
 handle('cal:holidays', (timeMin, timeMax) => backend.listHolidays(String(timeMin), String(timeMax)));
 handle('cal:create', (input) => backend.createEvent(input));
-handle('cal:update', (id, input) => backend.updateEvent(String(id), input));
-handle('cal:delete', (id) => backend.deleteEvent(String(id)));
+handle('cal:update', (id, input, calId) => backend.updateEvent(String(id), input, calId ? String(calId) : 'primary'));
+handle('cal:delete', (id, calId) => backend.deleteEvent(String(id), calId ? String(calId) : 'primary'));
 
 handle('app:prefs', () => prefs());
 handle('app:setAutostart', (on) => {
   app.setLoginItemSettings({ openAtLogin: !!on });
   return app.getLoginItemSettings().openAtLogin;
+});
+handle('app:setCalendars', (ids) => {
+  const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x).slice(0, 20) : [];
+  return store.saveSettings({ calendars: list.length ? list : ['primary'] }).calendars;
 });
 handle('app:setShowHolidays', (on) => store.saveSettings({ showHolidays: !!on }).showHolidays);
 handle('win:alwaysOnTop', (on) => {

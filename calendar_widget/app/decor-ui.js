@@ -339,7 +339,7 @@ function renderStickers() {
     const p = placeOf(s, L);
     if (!p) {
       // 주/오늘 탭: 날짜 스티커는 날짜 제목 옆에 작게 표시
-      if (s.anchor === 'date' && state.view !== 'month') {
+      if (s.anchor === 'date' && (state.view !== 'month' || state.rangeZoom)) {
         const head = document.querySelector(`.day-head[data-day="${s.date}"]`);
         if (head) {
           let box = head.querySelector('.day-stickers');

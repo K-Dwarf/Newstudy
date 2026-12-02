@@ -1,7 +1,7 @@
 {
   "name": "calendar-widget",
   "productName": "CalendarWidget",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "윈도우 바탕화면용 구글 캘린더 위젯 (일정 추가/수정/삭제)",
   "main": "main.js",
   "private": true,
@@ -28,6 +28,7 @@
     "files": [
       "**/*",
       "!dist/**",
+      "!dist_*/**",
       "!scripts/**",
       "!build/**",
       "!README.md",

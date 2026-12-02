@@ -91,28 +91,66 @@ input[type=range]:focus-visible, input[type=checkbox]:focus-visible { outline: 2
 .tabs button:hover:not(.active) { color: var(--text); }
 .tabs button.active { background: var(--accent); color: #fff; }
 .nav { display: flex; align-items: center; gap: 4px; }
-.nav #rangeLabel { min-width: 104px; text-align: center; font-weight: 600; }
+.nav #rangeLabel { min-width: 104px; text-align: center; font-weight: 600; background: transparent; border-color: transparent; padding: 2px 6px; }
+.nav #rangeLabel:hover { border-color: var(--line); background: var(--panel); }
+.nav { position: relative; }
+/* 날짜 바로 이동용 숨은 입력칸 (달력 팝업만 띄움) */
+.jump { position: absolute; left: 50%; top: 100%; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .nav button { padding: 2px 8px; }
 
 #view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: rgb(31 36 48 / var(--plate)); }
 
 /* 월 달력 */
 .month { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.dow, .grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+.dow, .grid { display: grid; grid-template-columns: 14px repeat(7, minmax(0, 1fr)); }
 .dow div { text-align: center; color: var(--muted); font-size: 11.5px; padding: 4px 0; }
 .dow div:first-child, .cell.sun .num { color: var(--sun); }
 .dow div:last-child, .cell.sat .num { color: var(--sat); }
 /* 달력이 남는 공간을 모두 쓰고, 아래 목록은 내용만큼(최대 40%)만 차지 */
-.grid { flex: 1 1 auto; grid-auto-rows: 1fr; min-height: 0; border-top: 1px solid var(--line); }
+.grid { flex: 1 1 auto; grid-auto-rows: minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--line); position: relative; user-select: none; }
 .cell {
   border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
   padding: 2px 3px; min-width: 0; overflow: hidden; cursor: pointer;
   display: flex; flex-direction: column; gap: 1px;
 }
-.cell:nth-child(7n) { border-right: none; }
+.cell.sat { border-right: none; }
 .cell.other { opacity: 0.38; }
-.cell.sel { background: rgb(91 141 239 / 0.16); box-shadow: inset 0 0 0 1px rgb(91 141 239 / 0.45); }
-.cell:hover:not(.sel) { background: rgb(255 255 255 / 0.03); }
+/* 선택한 날: 흰 테두리 (오늘 표시와 헷갈리지 않게 색을 다르게) */
+.cell.sel { background: rgb(255 255 255 / 0.06); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55); }
+.cell:hover:not(.sel):not(.today) { background: rgb(255 255 255 / 0.03); }
+/* 오늘: 칸 전체를 파랗게 + 두꺼운 테두리 + "오늘" 글자 */
+.cell.today { background: rgb(91 141 239 / 0.24); box-shadow: inset 0 0 0 2px var(--today); opacity: 1; }
+.cell.today.sel { box-shadow: inset 0 0 0 2px var(--today), inset 0 0 0 3px rgb(255 255 255 / 0.7); }
+.today-tag {
+  font-size: 10.5px; line-height: 15px; padding: 0 5px; margin-left: 3px; border-radius: 8px;
+  background: var(--today); color: #fff; font-weight: 600; white-space: nowrap; text-shadow: none;
+}
+.day-head .today-tag { font-size: 11px; }
+/* 주 크게 보기: 왼쪽 ▸ 단추 */
+.wk-gut {
+  border: none; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent;
+  padding: 0; font-size: 10px; color: rgb(179 187 203 / 0.6); cursor: pointer; min-width: 0;
+}
+.dow .wk-gut { border: none; }
+.wk-gut:hover, .wk-gut.on { color: var(--accent); background: rgb(91 141 239 / 0.12); }
+.cell.zoom-row { background-color: rgb(91 141 239 / 0.05); }
+.cell.zoom-row.today { background: rgb(91 141 239 / 0.24); }
+.cell.zoom-row .num { font-size: 14px; }
+.cell.zoom-row { overflow: hidden; }
+/* 크게 보는 주: 제목을 줄바꿈해서 끝까지 보여 줌 */
+.cell.zoom-row .chip { font-size: 12.5px; line-height: 16px; white-space: normal; word-break: break-all; text-overflow: clip; flex: 0 0 auto; }
+/* 끌어서 기간 고르는 중 */
+.cell.drag { background: rgb(255 179 107 / 0.18) !important; }
+/* 여러 날 일정 막대 */
+.bars { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.bar {
+  position: absolute; height: 16px; line-height: 16px; font-size: 11.5px; padding: 0 5px; border-radius: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; cursor: pointer; text-shadow: none;
+}
+.bar.cl { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -3px; padding-left: 8px; }
+.bar.cr { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.bar:hover { filter: brightness(1.12); }
+.lane-gap { height: 16px; flex: 0 0 16px; }
 .cell .num { font-size: 12px; line-height: 20px; min-width: 20px; height: 20px; text-align: center; border-radius: 10px; }
 .cell.no-ev .num { opacity: 0.62; } /* 일정 없는 날은 차분하게 */
 .cell.today .num { background: var(--today); color: #fff !important; opacity: 1; font-weight: 600; }
@@ -131,7 +169,7 @@ input[type=range]:focus-visible, input[type=checkbox]:focus-visible { outline: 2
 .list { flex: 1; overflow-y: auto; padding: 6px 10px 10px; }
 .day-head { display: flex; align-items: baseline; gap: 6px; margin: 8px 0 4px; font-weight: 600; }
 .day-head .sub { color: var(--muted); font-weight: 400; font-size: 12px; }
-.day-head.today { color: var(--accent); }
+.day-head.today { color: #cfe0ff; }
 .day-head.sun { color: var(--sun); }
 .day-head.sat { color: var(--sat); }
 .day-head .add { margin-left: auto; padding: 0 7px; font-size: 12px; }
@@ -298,3 +336,36 @@ input[type=range] { padding: 0; accent-color: var(--accent); }
 
 .banner .note { margin-top: 10px; }
 .primary-btn { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 6px 16px; }
+
+/* 제목줄: 마지막 갱신 시각 */
+.sync { font-size: 11px; font-weight: 400; color: rgb(179 187 203 / 0.75); margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sync.bad { color: #ffb36b; }
+.brand { min-width: 0; overflow: hidden; }
+#btnSearch.on { color: var(--accent); }
+
+/* 일정 검색 */
+.searchbar { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--bar); position: relative; z-index: 2; }
+.searchbar input { flex: 1; min-width: 0; }
+.search-sum { padding: 4px 2px 0; }
+
+/* 끌어서 고른 기간 크게 보기 */
+.rzoom { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.rz-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.rz-grid { display: grid; flex: 1; min-height: 0; overflow-y: auto; }
+.rz-cell { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 5px 6px; overflow-y: auto; min-width: 0; cursor: default; }
+.rz-cell.today { background: rgb(91 141 239 / 0.18); box-shadow: inset 0 0 0 2px var(--today); }
+.rz-cell.sel:not(.today) { background: rgb(255 255 255 / 0.05); }
+.rz-dh { margin: 4px 0 4px; font-size: 12.5px; flex-wrap: wrap; }
+.rz-ev { background: var(--row); border-left: 3px solid var(--c, var(--accent)); border-radius: 4px; padding: 3px 5px; margin-bottom: 3px; cursor: pointer; font-size: 12px; }
+.rz-ev:hover { background: rgb(48 56 73 / calc(0.5 + var(--a) * 0.5)); }
+.rz-ev .time { color: var(--muted); font-size: 11px; }
+.rz-ev .title { word-break: break-word; }
+.rz-ev .desc { color: var(--muted); font-size: 11px; white-space: pre-line; max-height: 2.8em; overflow: hidden; }
+.rz-ev.past { opacity: 0.55; }
+
+/* 설정: 캘린더 목록 */
+.cal-list { display: flex; flex-direction: column; gap: 4px; }
+.cal-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: 0 0 10px; }
+
+/* 잠긴 입력칸 (보기 전용 일정) */
+dialog input:disabled, dialog select:disabled, dialog textarea:disabled { opacity: 0.6; cursor: not-allowed; }

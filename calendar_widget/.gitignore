@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist_*/
 # 구글 클라우드 콘솔에서 받은 OAuth 파일은 저장소에 올리지 않습니다.
 client_secret*.json
 credentials*.json

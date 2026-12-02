@@ -1,7 +1,7 @@
 'use strict';
 // 구글 캘린더 연결
 // - 로그인: "데스크톱 앱" OAuth 클라이언트 + 루프백(127.0.0.1) 리디렉션 + PKCE
-// - 일정: Calendar API v3 의 기본 캘린더(primary) 일정 조회/추가/수정/삭제
+// - 일정: Calendar API v3. 기본 캘린더 + 설정에서 고른 다른 캘린더 조회, 검색, 추가(기본 캘린더)/수정/삭제
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -287,26 +287,95 @@ async function api(method, url, body) {
   throw new NeedsLoginError();
 }
 
-async function listEvents(timeMin, timeMax) {
+const eventsUrl = (calId) =>
+  !calId || calId === 'primary' ? API : `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events`;
+
+// 보여 줄 캘린더 id 목록 정리 (없으면 기본 캘린더만)
+function calIds(ids) {
+  const list = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x) : [];
+  return list.length ? [...new Set(list)].slice(0, 20) : ['primary'];
+}
+
+// 한 캘린더의 일정을 끝 페이지까지 (limit 개를 모으면 멈춤)
+async function listOne(calId, params, limit = Infinity) {
   const out = [];
   let pageToken;
+  let pages = 0;
   do {
-    const q = new URLSearchParams({
-      timeMin,
-      timeMax,
-      singleEvents: 'true',
-      orderBy: 'startTime',
-      maxResults: '2500',
-      ...(pageToken ? { pageToken } : {}),
-    });
-    const data = await api('GET', `${API}?${q}`);
+    const q = new URLSearchParams({ ...params, ...(pageToken ? { pageToken } : {}) });
+    const data = await api('GET', `${eventsUrl(calId)}?${q}`);
     for (const ev of data.items || []) {
       if (ev.status === 'cancelled') continue;
-      out.push(fromGoogleEvent(ev));
+      out.push({ ...fromGoogleEvent(ev), calendarId: calId });
     }
     pageToken = data.nextPageToken;
-  } while (pageToken);
-  return out;
+  } while (pageToken && out.length < limit && ++pages < 20);
+  return out.slice(0, limit);
+}
+
+// 여러 캘린더를 함께 불러옴. 기본 캘린더가 실패하면 오류, 다른 캘린더는 실패해도 건너뛰고 failed 에 적음
+async function listMany(ids, params, limit) {
+  const failed = [];
+  const results = await Promise.all(
+    calIds(ids).map((id) =>
+      listOne(id, params, limit).catch((e) => {
+        if (id === 'primary' || e.code) throw e;
+        console.error('[google] 캘린더를 읽지 못했습니다:', id, e.message);
+        failed.push(id);
+        return [];
+      }),
+    ),
+  );
+  return { items: results.flat(), failed };
+}
+
+async function listEvents(timeMin, timeMax, ids) {
+  return listMany(ids, { timeMin, timeMax, singleEvents: 'true', orderBy: 'startTime', maxResults: '2500' });
+}
+
+// 제목·메모 검색 (오늘 기준 앞뒤 1년, 캘린더마다 최대 50개)
+async function searchEvents(text, ids) {
+  const q = String(text || '').trim().slice(0, 100);
+  if (!q) return [];
+  const now = Date.now();
+  const year = 365 * 24 * 3600 * 1000;
+  const { items } = await listMany(ids, {
+    q,
+    timeMin: new Date(now - year).toISOString(),
+    timeMax: new Date(now + year).toISOString(),
+    singleEvents: 'true',
+    orderBy: 'startTime',
+    maxResults: '50',
+  }, 50);
+  return items.sort((a, b) => a.startMs - b.startMs);
+}
+
+// 내 구글 캘린더 목록 (공휴일 캘린더는 따로 보여 주므로 뺌)
+async function listCalendars() {
+  const primaryOnly = [{ id: 'primary', name: '기본 캘린더', color: null, canEdit: true, primary: true }];
+  if (!status().holidayScope) return primaryOnly; // 목록을 보려면 캘린더 보기 권한이 필요
+  const all = [];
+  let pageToken;
+  let pages = 0;
+  do {
+    const q = new URLSearchParams({ maxResults: '250', ...(pageToken ? { pageToken } : {}) });
+    const data = await api('GET', `https://www.googleapis.com/calendar/v3/users/me/calendarList?${q}`);
+    all.push(...(data.items || []));
+    pageToken = data.nextPageToken;
+  } while (pageToken && ++pages < 10);
+  const out = [];
+  for (const c of all) {
+    if (/#holiday@group\.v\.calendar\.google\.com$/.test(c.id)) continue;
+    out.push({
+      id: c.primary ? 'primary' : c.id,
+      name: c.summaryOverride || c.summary || c.id,
+      color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor : null,
+      canEdit: c.accessRole === 'owner' || c.accessRole === 'writer',
+      primary: !!c.primary,
+    });
+  }
+  if (!out.some((c) => c.primary)) out.unshift(primaryOnly[0]);
+  return out.sort((a, b) => b.primary - a.primary);
 }
 
 // 대한민국 공휴일 (구글 공개 캘린더). 같은 달은 다시 받지 않도록 6시간 동안 기억.
@@ -353,15 +422,17 @@ function stripNulls(obj) {
 }
 
 async function createEvent(input) {
-  return fromGoogleEvent(await api('POST', API, stripNulls(toGoogleBody(input))));
+  // 새 일정은 항상 기본 캘린더에 만듦
+  return { ...fromGoogleEvent(await api('POST', API, stripNulls(toGoogleBody(input)))), calendarId: 'primary' };
 }
 
-async function updateEvent(id, input) {
-  return fromGoogleEvent(await api('PATCH', `${API}/${encodeURIComponent(id)}`, toGoogleBody(input)));
+async function updateEvent(id, input, calId) {
+  const ev = await api('PATCH', `${eventsUrl(calId)}/${encodeURIComponent(id)}`, toGoogleBody(input));
+  return { ...fromGoogleEvent(ev), calendarId: calId || 'primary' };
 }
 
-async function deleteEvent(id) {
-  await api('DELETE', `${API}/${encodeURIComponent(id)}`);
+async function deleteEvent(id, calId) {
+  await api('DELETE', `${eventsUrl(calId)}/${encodeURIComponent(id)}`);
   return true;
 }
 
@@ -373,6 +444,8 @@ module.exports = {
   login,
   logout,
   listEvents,
+  searchEvents,
+  listCalendars,
   listHolidays,
   calendarColor,
   createEvent,
