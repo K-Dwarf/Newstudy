@@ -267,13 +267,20 @@ function render() {
 function renderView() {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
   const view = $('#view');
+  const panel = $('#agendaPanel');
+  const layout = $('#calendarLayout');
+  const showAgenda = state.view === 'month' && !state.rangeZoom && !(state.search.open && state.search.results) && state.status?.connected;
+  panel.classList.toggle('hidden', !showAgenda);
+  agendaToggle.classList.toggle('hidden', !showAgenda);
+  if (!showAgenda) closeAgendaControls();
   // 같은 화면을 다시 그릴 때(자동 새로고침 등)는 읽던 스크롤 위치를 그대로 둠
   const key = [state.view, state.sel, state.zoomWeek, JSON.stringify(state.rangeZoom), state.search.open && state.search.results ? 's:' + state.search.text : ''].join('|');
   const keep = key === state.renderKey;
-  const scrolls = keep ? [...view.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].map((n) => n.scrollTop) : [];
+  const scrolls = keep ? [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].map((n) => n.scrollTop) : [];
   state.renderKey = key;
-  state.keepScroll = keep;
   view.replaceChildren();
+  panel.replaceChildren();
+  if (showAgenda) dayList(panel, state.sel);
   $('#rangeLabel').textContent = labelFor();
   updateQuickDate();
 
@@ -283,9 +290,11 @@ function renderView() {
   }
   if (state.search.open && state.search.results) renderSearch(view);
   else if (state.view === 'month') renderMonth(view);
-  else if (state.view === 'week') renderWeek(view);
-  else renderDay(view);
-  if (keep) [...view.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].forEach((n, i) => { if (scrolls[i] != null) n.scrollTop = scrolls[i]; });
+  else if (state.view === 'week') {
+    const { start } = rangeFor('week', state.sel);
+    renderRangeZoom(view, { from: start, to: addDays(start, 6) });
+  } else renderRangeZoom(view, { from: state.sel, to: state.sel });
+  if (keep) [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].forEach((n, i) => { if (scrolls[i] != null) n.scrollTop = scrolls[i]; });
 }
 
 function labelFor() {
@@ -463,11 +472,8 @@ function renderMonth(view) {
   });
   const bars = el('div', 'bars');
   grid.append(bars);
-  const panel = el('div', 'daypanel');
-  wrap.append(dow, grid, panel);
+  wrap.append(dow, grid);
   view.append(wrap);
-  // 아래 목록을 먼저 채워야 달력 높이가 정해짐 (막대 위치를 그 뒤에 계산)
-  dayList(panel, state.sel);
 
   const gridRect = grid.getBoundingClientRect();
   for (const wk of weeks) {
@@ -548,20 +554,18 @@ function renderMonth(view) {
 }
 
 // 끌어서 고른 기간을 큰 칸으로 보기: 그날 일정을 모두 보여 줌
-function renderRangeZoom(view) {
-  const { from, to } = state.rangeZoom;
+function renderRangeZoom(view, { from, to } = state.rangeZoom) {
   const n = dayDiff(from, to) + 1;
   const wrap = el('div', 'rzoom');
   const head = el('div', 'rz-top');
-  head.append(el('b', null, `${koDate(from)} ~ ${koDate(to)} (${n}일)`));
+  head.append(el('b', null, `${n === 1 ? koDate(from) : koDate(from) + ' ~ ' + koDate(to)}`));
   const close = el('button', 'small', '✕ 달력으로');
   close.type = 'button';
   close.title = '월 달력으로 돌아가기 (Esc)';
-  close.onclick = () => { state.rangeZoom = null; render(); };
+  close.onclick = returnToMonth;
   head.append(close);
   const grid = el('div', 'rz-grid');
-  grid.style.gridTemplateColumns = `repeat(${Math.min(7, n)}, minmax(0, 1fr))`;
-  grid.style.gridTemplateRows = `repeat(${Math.ceil(n / 7)}, minmax(140px, 1fr))`;
+  grid.style.setProperty('--days', Math.min(7, n));
   for (let i = 0; i < n; i++) {
     const day = addDays(from, i);
     const w = dowOf(day);
@@ -582,6 +586,7 @@ function renderRangeZoom(view) {
     if (!list.length) cell.append(el('div', 'empty', '일정 없음'));
     for (const ev of list) {
       const row = el('div', 'rz-ev' + (ev.endMs < Date.now() ? ' past' : ''));
+      row.dataset.day = day;
       wireEv(row, ev);
       row.style.setProperty('--c', colorOf(ev));
       row.append(el('div', 'time', timeText(ev, day)));
@@ -599,7 +604,9 @@ function renderRangeZoom(view) {
       grid.querySelectorAll('.rz-cell.sel').forEach((c) => c.classList.remove('sel'));
       cell.classList.add('sel');
     };
-    cell.ondblclick = () => openEvent(null, day);
+    cell.ondblclick = (e) => {
+      if (!e.target.closest('.rz-ev, button')) openEvent(null, day);
+    };
     grid.append(cell);
   }
   wrap.append(head, grid);
@@ -670,7 +677,7 @@ function dayList(container, day) {
     row.append(el('div', 'time', timeText(ev, day)));
     const body = el('div', 'title');
     body.append(el('div', null, ev.title));
-    if (ev.description && state.view !== 'month') body.append(el('div', 'desc', ev.description));
+    if (ev.description) body.append(el('div', 'desc', ev.description));
     row.append(body);
     row.onclick = () => openEvent(ev);
     row.title = `${ev.title}\n${timeText(ev, day)}`;
@@ -682,21 +689,51 @@ function dayList(container, day) {
   }
 }
 
-function renderWeek(view) {
-  const list = el('div', 'list');
-  const r = rangeFor('week', state.sel);
-  for (let i = 0; i < 7; i++) dayList(list, addDays(r.start, i));
-  view.append(list);
-  // 이번 주를 처음 열 때만 오늘로 스크롤 (자동 새로고침 때는 읽던 위치 유지)
-  const t = list.querySelector('.day-head.today');
-  if (t && !state.keepScroll) list.scrollTop = t.offsetTop - list.offsetTop - 6;
+function returnToMonth() {
+  state.view = 'month';
+  state.rangeZoom = null;
+  state.zoomWeek = null;
+  render();
+  if (JSON.stringify(state.range) !== JSON.stringify(rangeFor('month', state.sel))) load();
 }
 
-function renderDay(view) {
-  const list = el('div', 'list');
-  dayList(list, state.sel);
-  view.append(list);
+const agendaToggle = $('#agendaToggle');
+const agendaControls = $('#agendaControls');
+const agendaPosition = $('#agendaPosition');
+const agendaSize = $('#agendaSize');
+agendaPosition.value = localStorage.getItem('agendaPosition') === 'side' ? 'side' : 'bottom';
+agendaSize.value = localStorage.getItem('agendaSize') || '27';
+
+function applyAgendaLayout() {
+  const layout = $('#calendarLayout');
+  layout.dataset.agendaPosition = agendaPosition.value;
+  layout.style.setProperty('--agenda-size', `${agendaSize.value}%`);
+  $('#agendaPercent').value = `${agendaSize.value}%`;
 }
+
+function closeAgendaControls() {
+  agendaControls.classList.add('hidden');
+  agendaToggle.setAttribute('aria-expanded', 'false');
+}
+
+agendaToggle.onclick = () => {
+  if (!agendaControls.classList.contains('hidden')) return closeAgendaControls();
+  agendaControls.classList.remove('hidden');
+  agendaToggle.setAttribute('aria-expanded', 'true');
+  agendaPosition.focus();
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!agendaControls.contains(e.target) && !agendaToggle.contains(e.target)) closeAgendaControls();
+});
+function saveAgendaLayout() {
+  localStorage.setItem('agendaPosition', agendaPosition.value);
+  localStorage.setItem('agendaSize', agendaSize.value);
+  applyAgendaLayout();
+  render();
+}
+agendaPosition.onchange = saveAgendaLayout;
+agendaSize.oninput = saveAgendaLayout;
+applyAgendaLayout();
 
 function updateQuickDate() {
   $('#quickDate').textContent = state.sel === state.today ? '오늘' : md(state.sel) + `(${DOW[dowOf(state.sel)]})`;
@@ -1303,6 +1340,8 @@ document.querySelectorAll('.tabs button').forEach((b) => {
   b.onclick = () => {
     state.view = b.dataset.view;
     state.rangeZoom = null;
+    state.zoomWeek = null;
+    render();
     if (state.search.open) closeSearch();
     load();
   };
@@ -1410,13 +1449,18 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#decorPanel').classList.contains('hidden')) return $('#decorPanel').classList.add('hidden');
   if (dlg.open || $('#settingsDlg').open) return;
   if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); return openSearch(); }
-  if (e.target.matches('input, textarea, select')) return;
+  if (e.defaultPrevented) return;
   if (e.key === 'Escape') {
     // 크게 보기 → 원래 달력으로
     if (state.search.open) return closeSearch();
-    if (state.rangeZoom) { state.rangeZoom = null; return render(); }
+    if (!agendaControls.classList.contains('hidden')) {
+      closeAgendaControls();
+      return agendaToggle.focus();
+    }
+    if (state.view !== 'month' || state.rangeZoom) return returnToMonth();
     if (state.zoomWeek) { state.zoomWeek = null; return render(); }
   }
+  if (e.target.matches('input, textarea, select')) return;
   if (e.target.closest?.('.cell, .ev, .rz-ev')) return; // 날짜 칸·일정에 포커스가 있을 땐 방향키로 달이 넘어가지 않게
   if (e.key === 'ArrowLeft') step(-1);
   else if (e.key === 'ArrowRight') step(1);

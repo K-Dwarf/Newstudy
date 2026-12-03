@@ -49,6 +49,7 @@
     <button type="button" id="btnSearchClose" class="ghost small" title="검색 닫기 (Esc)">✕</button>
   </div>
 
+  <div id="calendarLayout">
   <main id="view"></main>
 
   <form id="quickForm" class="quick" autocomplete="off">
@@ -56,7 +57,14 @@
     <input id="quickText" placeholder="빠른 추가 (예: 14:00 회의, 내일 오후 3시 방문)" maxlength="200">
     <button type="submit">추가</button>
     <button type="button" id="btnDetailAdd" class="ghost" title="자세히 추가">＋</button>
+    <button type="button" id="agendaToggle" class="ghost hidden" aria-label="일정 목록 위치와 크기" aria-expanded="false" aria-controls="agendaControls" title="일정 목록 위치와 크기">▤</button>
   </form>
+  <aside id="agendaPanel" class="daypanel hidden" aria-label="선택한 날의 일정"></aside>
+  </div>
+  <div id="agendaControls" class="agenda-controls hidden">
+    <label>일정 목록 위치 <select id="agendaPosition"><option value="bottom">빠른 추가 아래</option><option value="side">오른쪽</option></select></label>
+    <label>목록 크기 <input id="agendaSize" type="range" min="20" max="40" step="1"><output id="agendaPercent" for="agendaSize"></output></label>
+  </div>
 
   <!-- '글자 앞' 스티커, 스티커 편집 층 -->
   <div id="stickersFront" class="sticker-layer front"></div>
