@@ -162,7 +162,8 @@
         <label>종료<input type="date" name="endDate" required></label>
         <label class="time">&nbsp;<input type="time" name="endTime"></label>
       </div>
-      <label>알림 (휴대폰 구글 캘린더 앱에도 울림)
+      <label class="duration-field">기간 <input type="number" name="durationDays" min="1" step="1" title="시작일 포함, 달력 날짜 기준">일 <span>시작일 포함</span></label>
+      <label>알림 (Google 캘린더)
         <select name="reminder">
           <option value="default">캘린더 기본 알림</option>
           <option value="none">알림 없음</option>
@@ -173,6 +174,7 @@
           <option value="1440">하루 전</option>
         </select>
       </label>
+      <p id="allDayNoAlarm" class="note hidden">종일 일정은 알림이 울리지 않습니다. (종일 일정은 0시 기준이라 "30분 전"이 전날 밤에 울려서 껐어요. 알림이 필요하면 시간을 정해 넣으세요.)</p>
       <label>메모<textarea name="description" rows="3" maxlength="4000"></textarea></label>
       <p id="calNote" class="note hidden"></p>
       <p id="recurNote" class="note hidden">반복 일정입니다. 여기서 바꾸거나 지우면 이 날짜 일정만 바뀝니다.</p>

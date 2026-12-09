@@ -440,3 +440,9 @@ body.editing #agendaPanel { pointer-events: none; }
 .rz-ev { padding: 6px 8px; margin-bottom: 5px; font-size: 13px; overflow-wrap: anywhere; }
 .rz-ev .time, .rz-ev .desc { font-size: 12px; }
 .rz-ev .desc { white-space: pre-wrap; max-height: none; overflow: visible; }
+
+.single-day .rz-grid { grid-template-columns: minmax(0, min(100%, 680px)); justify-content: center; }
+.single-day .rz-cell { border-left: 1px solid var(--line); }
+dialog label.duration-field { flex-direction: row; align-items: center; gap: 6px; }
+.duration-field input { width: 5.5em; }
+.duration-field span { margin-left: 2px; }

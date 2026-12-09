@@ -1,6 +1,6 @@
 'use strict';
 // 테스트용 가짜 캘린더 (npm run demo). 구글에 연결하지 않고 메모리에만 저장합니다.
-const { toGoogleBody, toTimeBody, copyBody, fromGoogleEvent, ymd, addDays } = require('./eventFormat');
+const { toGoogleBody, moveBody, copyBody, fromGoogleEvent, ymd, addDays } = require('./eventFormat');
 
 let seq = 1;
 const events = new Map();
@@ -133,7 +133,7 @@ module.exports = {
   async moveEvent(id, calId, dates) {
     if (!events.has(id)) throw new Error('이미 삭제된 일정입니다.');
     if ((events.get(id)._cal || 'primary') !== 'primary') throw new Error('읽기 전용 캘린더의 일정은 옮길 수 없습니다.');
-    const ev = { ...events.get(id), ...toTimeBody(dates) };
+    const ev = { ...events.get(id), ...moveBody(dates) };
     events.set(id, ev);
     return toEvent(ev);
   },

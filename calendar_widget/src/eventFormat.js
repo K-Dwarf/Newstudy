@@ -70,7 +70,10 @@ function toGoogleBody(input) {
     description: input.description || '',
     ...toTimeBody(input),
   };
-  if (input.reminder === 'keep') {
+  if (input.allDay) {
+    // 종일 일정은 알림 없음: 종일 일정은 0시 기준이라 "30분 전"이 전날 밤 11시 30분에 울림 (2026-12-09 사용자 요청)
+    body.reminders = NO_REMINDERS();
+  } else if (input.reminder === 'keep') {
     // 구글에서 여러 개·이메일 알림을 정해 둔 일정: 알림은 건드리지 않음 (PATCH 에서 빠진 항목은 그대로 유지됨)
   } else if (input.reminder === 'none') {
     body.reminders = { useDefault: false, overrides: [] };
@@ -149,8 +152,18 @@ function copyBody(orig, dates) {
   for (const k of ['description', 'location', 'colorId', 'transparency', 'visibility']) {
     if (orig[k] != null && orig[k] !== '') body[k] = orig[k];
   }
-  if (orig.reminders) body.reminders = orig.reminders;
+  if (dates.allDay) body.reminders = NO_REMINDERS(); // 종일 일정은 알림 없음
+  else if (orig.reminders) body.reminders = orig.reminders;
   return body;
 }
 
-module.exports = { toGoogleBody, toTimeBody, copyBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };
+// 옮기기: 날짜만 바꿈. 종일 일정이면 알림도 끔
+function moveBody(dates) {
+  return { ...toTimeBody(dates), ...(dates.allDay ? { reminders: NO_REMINDERS() } : {}) };
+}
+
+function NO_REMINDERS() {
+  return { useDefault: false, overrides: [] };
+}
+
+module.exports = { toGoogleBody, toTimeBody, copyBody, moveBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };
