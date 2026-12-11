@@ -584,20 +584,25 @@ function renderMonth(view) {
 // 카드는 다른 칸의 크기·위치를 바꾸지 않고 위에 겹쳐 그리며, 가려진 칸은 흐리게 함.
 let selFx = null; // 직전 테두리 자리 { key: 같은 달 화면인지, rect }
 const motionOff = matchMedia('(prefers-reduced-motion: reduce)');
+// Esc 로 카드를 접은 날. 다른 날을 고르면 자동으로 다시 펼치고, 접힌 칸을 다시 클릭해도 펼침.
+// (자동 새로고침으로 다시 그려도 접힌 채로 유지)
+let cardFoldedDay = null;
+const cardOn = () => !!state.prefs?.selFocus && cardFoldedDay !== state.sel;
 
-function selTargetRect(grid, cell) {
+function selTargetRect(grid, cell, big = cardOn()) {
   const g = grid.getBoundingClientRect();
   const c = cell.getBoundingClientRect();
-  const r = { left: c.left - g.left, top: c.top - g.top, width: c.width, height: c.height };
-  if (!state.prefs?.selFocus) return r;
+  // 달력 위쪽 테두리선(1px) 안쪽이 기준이라 그만큼 빼 줌
+  const r = { left: c.left - g.left - grid.clientLeft, top: c.top - g.top - grid.clientTop, width: c.width, height: c.height };
+  if (!big) return r;
   // 카드: 칸의 1.5배 (너무 작은 칸이면 최소 크기), 달력 밖으로 나가지 않게 안쪽으로
   const gut = grid.querySelector('.wk-gut')?.offsetWidth || 0;
-  const maxW = g.width - gut;
-  const maxH = g.height;
+  const maxW = grid.clientWidth - gut;
+  const maxH = grid.clientHeight;
   const w = Math.min(maxW, Math.max(c.width * 1.5, 170));
   const h = Math.min(maxH, Math.max(c.height * 1.5, 130));
-  const left = Math.max(gut, Math.min(r.left + r.width / 2 - w / 2, g.width - w));
-  const top = Math.max(0, Math.min(r.top + r.height / 2 - h / 2, g.height - h));
+  const left = Math.max(gut, Math.min(r.left + r.width / 2 - w / 2, grid.clientWidth - w));
+  const top = Math.max(0, Math.min(r.top + r.height / 2 - h / 2, grid.clientHeight - h));
   return { left, top, width: w, height: h };
 }
 
@@ -620,7 +625,7 @@ function fillSelCard(card, day) {
   if (!evs.length) list.append(el('div', 'card-empty', '일정 없음'));
   evs.forEach((ev) => list.append(chip(ev, day)));
   card.append(list);
-  card.title = '두 번 클릭: 일 상세 · 오른쪽 클릭: 새 일정';
+  card.title = '두 번 클릭: 일 상세 · 오른쪽 클릭: 새 일정 · Esc: 접기';
 }
 
 // 지금 화면에 보이는 자리 (transition 중이면 중간 값)
@@ -638,6 +643,7 @@ function setBox(node, r) {
 
 function updateSel(grid) {
   const cell = grid.querySelector('.cell.sel');
+  if (cardFoldedDay && cardFoldedDay !== state.sel) cardFoldedDay = null; // 다른 날로 가면 접힘 기억은 잊음
   const key = grid.dataset.month + '|' + (state.zoomWeek || '') + '|' + (state.prefs?.selFocus ? 1 : 0);
   let frame = grid.querySelector('.sel-frame');
   let card = grid.querySelector('.sel-card');
@@ -652,7 +658,8 @@ function updateSel(grid) {
     frame = el('div', 'sel-frame');
     grid.append(frame);
   }
-  if (state.prefs?.selFocus) {
+  const showCard = cardOn();
+  if (showCard) {
     if (!card) {
       card = el('div', 'sel-card');
       card.onclick = (e) => e.stopPropagation();
@@ -661,15 +668,22 @@ function updateSel(grid) {
       };
       grid.append(card);
     }
+    card.classList.remove('closing'); // 접히던 중이면 취소
+    clearTimeout(card._closeT);
     fillSelCard(card, state.sel);
-  } else card?.remove();
-  frame.classList.toggle('with-card', !!state.prefs?.selFocus);
+  } else if (card && !state.prefs?.selFocus) {
+    card.remove();
+    card = null;
+  }
+  frame.classList.toggle('with-card', showCard);
 
-  const target = selTargetRect(grid, cell);
+  const target = selTargetRect(grid, cell, showCard);
   // 이미 떠 있는 테두리가 있으면 그 현재 자리(움직이는 중이면 중간 자리)에서 출발
   if (selFx && frame.style.left) selFx.rect = curBox(frame);
   const from = selFx && selFx.key === key && !motionOff.matches ? selFx.rect : null;
-  const boxes = card && state.prefs?.selFocus ? [frame, card] : [frame];
+  // 접는 중(Esc)이면 카드도 칸 크기로 줄어든 뒤 사라짐
+  const closing = !showCard && card;
+  const boxes = card ? [frame, card] : [frame];
   for (const b of boxes) {
     b.classList.remove('anim');
     setBox(b, from || target);
@@ -682,15 +696,24 @@ function updateSel(grid) {
     }
   }
   selFx = { key, rect: target };
+  if (closing) {
+    if (from) {
+      card.classList.add('closing');
+      clearTimeout(card._closeT);
+      card._closeT = setTimeout(() => { if (card.classList.contains('closing')) card.remove(); }, 280);
+    } else card.remove();
+  }
 
   // 카드에 가려진 칸은 흐리게
-  if (state.prefs?.selFocus) {
+  if (showCard) {
     const g = grid.getBoundingClientRect();
+    const gx = g.left + grid.clientLeft; // 카드 자리와 같은 기준(테두리선 안쪽)으로 맞춤
+    const gy = g.top + grid.clientTop;
     grid.querySelectorAll('.cell').forEach((c) => {
       if (c === cell) return;
       const r = c.getBoundingClientRect();
-      const ox = Math.min(r.right - g.left, target.left + target.width) - Math.max(r.left - g.left, target.left);
-      const oy = Math.min(r.bottom - g.top, target.top + target.height) - Math.max(r.top - g.top, target.top);
+      const ox = Math.min(r.right - gx, target.left + target.width) - Math.max(r.left - gx, target.left);
+      const oy = Math.min(r.bottom - gy, target.top + target.height) - Math.max(r.top - gy, target.top);
       if (ox > 2 && oy > 2) c.classList.add('under-card');
     });
   }
@@ -858,6 +881,9 @@ function selectMonthCell(cell) {
     $('#agendaPanel').scrollTop = 0;
     updateSel(grid); // 테두리(와 카드)가 새 칸으로 미끄러져 감
     if (typeof renderStickers === 'function') renderStickers();
+  } else if (state.prefs?.selFocus && cardFoldedDay === day) {
+    cardFoldedDay = null; // Esc 로 접은 칸을 다시 누르면 카드를 다시 펼침
+    updateSel(grid);
   }
   cell.focus({ preventScroll: true });
 }
@@ -1263,6 +1289,7 @@ $('#optHolidays').onchange = async (e) => {
 };
 $('#optSelFocus').onchange = async (e) => {
   state.prefs.selFocus = await call(cal.setSelFocus, e.target.checked).catch(() => e.target.checked);
+  cardFoldedDay = null;
   render();
 };
 $('#optOnTop').onchange = (e) => setOnTop(e.target.checked);
@@ -1667,6 +1694,12 @@ document.addEventListener('keydown', (e) => {
       return agendaToggle.focus();
     }
     if (state.view !== 'month' || state.rangeZoom) return returnToMonth();
+    // 선택한 날짜 카드 → 원래 칸 크기로 접기 (글 쓰는 중의 Esc 는 제외)
+    const mgrid = $('#view .month .grid');
+    if (mgrid && cardOn() && mgrid.querySelector('.sel-card:not(.closing)') && !e.target.matches('input, textarea, select, [contenteditable]')) {
+      cardFoldedDay = state.sel;
+      return updateSel(mgrid);
+    }
     if (state.zoomWeek) { state.zoomWeek = null; return render(); }
   }
   if (e.target.matches('input, textarea, select, [contenteditable]')) return;
