@@ -278,8 +278,11 @@ function renderView() {
   // 같은 화면을 다시 그릴 때(자동 새로고침 등)는 읽던 스크롤 위치를 그대로 둠
   const key = [state.view, state.sel, state.zoomWeek, JSON.stringify(state.rangeZoom), state.search.open && state.search.results ? 's:' + state.search.text : ''].join('|');
   const keep = key === state.renderKey;
-  const scrolls = keep ? [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].map((n) => n.scrollTop) : [];
+  const scrolls = keep ? [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell, .card-list')].map((n) => n.scrollTop) : [];
   state.renderKey = key;
+  // 선택 테두리가 움직이는 중이면 지금 보이는 자리에서 이어서 움직이게 (방향키를 빠르게 눌러도 튀지 않게)
+  const oldFrame = view.querySelector('.sel-frame');
+  if (oldFrame && selFx) selFx.rect = curBox(oldFrame);
   const restoreCellFocus = view.contains(document.activeElement) && document.activeElement.matches('.cell');
   view.replaceChildren();
   if (showAgenda) renderAgenda();
@@ -291,6 +294,7 @@ function renderView() {
     view.append(connectBanner());
     return;
   }
+  if (state.view !== 'month' || state.rangeZoom || (state.search.open && state.search.results)) selFx = null;
   if (state.search.open && state.search.results) renderSearch(view);
   else if (state.view === 'month') renderMonth(view);
   else if (state.view === 'week') {
@@ -298,7 +302,7 @@ function renderView() {
     renderRangeZoom(view, { from: start, to: addDays(start, 6) });
   } else renderRangeZoom(view, { from: state.sel, to: state.sel });
   if (restoreCellFocus) view.querySelector('.cell.sel')?.focus({ preventScroll: true });
-  if (keep) [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell')].forEach((n, i) => { if (scrolls[i] != null) n.scrollTop = scrolls[i]; });
+  if (keep) [...layout.querySelectorAll('.list, .daypanel, .rz-grid, .rz-cell, .card-list')].forEach((n, i) => { if (scrolls[i] != null) n.scrollTop = scrolls[i]; });
 }
 
 function labelFor() {
@@ -410,17 +414,6 @@ function renderMonth(view) {
     ? weekStarts.map((w) => (w === state.zoomWeek ? 'minmax(0, 4fr)' : 'minmax(0, 1fr)')).join(' ')
     : '';
   grid.classList.toggle('zoomed', !!state.zoomWeek);
-  // 선택한 날짜 칸 크게 보기 (설정): 선택한 날의 열은 넓게, 그 주는 높게
-  const focusWeek = state.prefs?.selFocus ? weekStarts.find((ws) => state.sel >= ws && state.sel <= addDays(ws, 6)) : null;
-  const focusCol = focusWeek ? dayDiff(focusWeek, state.sel) : -1;
-  const cols = focusCol >= 0
-    ? '14px ' + [0, 1, 2, 3, 4, 5, 6].map((i) => (i === focusCol ? 'minmax(0, 2fr)' : 'minmax(0, 1fr)')).join(' ')
-    : '';
-  dow.style.gridTemplateColumns = cols;
-  grid.style.gridTemplateColumns = cols;
-  if (focusWeek && !state.zoomWeek) {
-    grid.style.gridTemplateRows = weekStarts.map((w) => (w === focusWeek ? 'minmax(0, 2fr)' : 'minmax(0, 1fr)')).join(' ');
-  }
   const weeks = [];
   for (const ws of weekStarts) {
     const on = ws === state.zoomWeek;
@@ -446,7 +439,6 @@ function renderMonth(view) {
       cell.classList.toggle('sun', w === 0);
       cell.classList.toggle('sat', w === 6);
       cell.classList.toggle('zoom-row', on);
-      cell.classList.toggle('focus', !!focusWeek && day === state.sel);
       const head = el('div', 'cell-head');
       head.append(el('div', 'num', String(parseYmd(day).getDate())));
       if (day === state.today) head.append(el('span', 'today-tag', '오늘'));
@@ -458,9 +450,9 @@ function renderMonth(view) {
         cell.classList.toggle('hol', isRedDay(day));
       }
       cell.append(head);
-      cell.onclick = (e) => { if (!suppressClick) selectMonthCell(cell, e); };
+      cell.onclick = () => { if (!suppressClick) selectMonthCell(cell); };
       cell.ondblclick = (e) => {
-        if (!suppressClick && !e.target.closest('button')) openDayDetails(focusClickDay(day));
+        if (!suppressClick && !e.target.closest('button')) openDayDetails(day);
       };
       cell.title = '클릭: 날짜 선택 · 두 번 클릭 또는 Enter: 일 상세 · 오른쪽 클릭: 새 일정';
       cell.tabIndex = day === state.sel ? 0 : -1;
@@ -499,11 +491,11 @@ function renderMonth(view) {
     .find((node) => node.matches('.cell') && grid.contains(node));
   bars.onclick = (e) => {
     const cell = cellUnderBar(e);
-    if (cell && !suppressClick) selectMonthCell(cell, e);
+    if (cell && !suppressClick) selectMonthCell(cell);
   };
   bars.ondblclick = (e) => {
     const cell = cellUnderBar(e);
-    if (cell && !suppressClick) openDayDetails(focusClickDay(cell.dataset.day));
+    if (cell && !suppressClick) openDayDetails(cell.dataset.day);
   };
   grid.append(bars);
   wrap.append(dow, grid);
@@ -531,7 +523,6 @@ function renderMonth(view) {
     // 칸 높이에 맞춰 보이는 일정 수 결정 (주마다 높이가 다를 수 있음)
     // 크게 보는 주는 개수 제한 없이 모두 보여 주고, 칸 안에서 스크롤
     const zoomRow = wk.start === state.zoomWeek;
-    const focusRow = wk.start === focusWeek;
     const h = wk.cells[0][0].clientHeight;
     const max = zoomRow ? 999 : Math.max(0, Math.floor((h - 24) / 17)); // 한 줄도 안 들어가면 0 (+숫자로만 표시)
     const lanesShown = Math.min(laneEnd.length, max);
@@ -543,11 +534,9 @@ function renderMonth(view) {
       const shownHere = here.filter((m) => m.lane < lanesShown);
       const gaps = shownHere.length ? Math.max(...shownHere.map((m) => m.lane)) + 1 : 0;
       for (let k = 0; k < gaps; k++) cell.append(el('div', 'lane-gap'));
-      // 크게 보는 칸(선택한 날)은 제목을 줄바꿈하므로, 일단 다 넣고 넘친 것만 뺌
-      const bigCell = focusRow && i === focusCol;
-      let show = Math.max(0, Math.min(singles.length, (bigCell ? 999 : max) - gaps));
+      let show = Math.max(0, Math.min(singles.length, max - gaps));
       singles.slice(0, show).forEach((ev) => cell.append(chip(ev, day)));
-      if (zoomRow || bigCell) {
+      if (zoomRow) {
         // 크게 보는 주: 칸 아래로 넘친 일정은 빼고 개수로 표시 (스크롤하면 막대와 어긋나므로 스크롤 없음)
         const bottom = cell.getBoundingClientRect().bottom - 2;
         const chips = [...cell.querySelectorAll('.chip')];
@@ -586,6 +575,124 @@ function renderMonth(view) {
       b.dataset.grab = days[m.s]; // 막대를 잡으면 이 주의 첫 칸 날짜를 잡은 것으로 봄
       bars.append(b);
     }
+  }
+  updateSel(grid);
+}
+
+// ---------- 선택 테두리 (흐르듯 이동) · 선택한 날짜 카드 (설정에서 켜면) ----------
+// 테두리와 카드는 달력 칸 위에 떠 있는 한 장씩이라, 선택이 바뀌면 이전 자리에서 새 자리로 미끄러져 감.
+// 카드는 다른 칸의 크기·위치를 바꾸지 않고 위에 겹쳐 그리며, 가려진 칸은 흐리게 함.
+let selFx = null; // 직전 테두리 자리 { key: 같은 달 화면인지, rect }
+const motionOff = matchMedia('(prefers-reduced-motion: reduce)');
+
+function selTargetRect(grid, cell) {
+  const g = grid.getBoundingClientRect();
+  const c = cell.getBoundingClientRect();
+  const r = { left: c.left - g.left, top: c.top - g.top, width: c.width, height: c.height };
+  if (!state.prefs?.selFocus) return r;
+  // 카드: 칸의 1.5배 (너무 작은 칸이면 최소 크기), 달력 밖으로 나가지 않게 안쪽으로
+  const gut = grid.querySelector('.wk-gut')?.offsetWidth || 0;
+  const maxW = g.width - gut;
+  const maxH = g.height;
+  const w = Math.min(maxW, Math.max(c.width * 1.5, 170));
+  const h = Math.min(maxH, Math.max(c.height * 1.5, 130));
+  const left = Math.max(gut, Math.min(r.left + r.width / 2 - w / 2, g.width - w));
+  const top = Math.max(0, Math.min(r.top + r.height / 2 - h / 2, g.height - h));
+  return { left, top, width: w, height: h };
+}
+
+function fillSelCard(card, day) {
+  card.replaceChildren();
+  card.dataset.day = day; // 오른쪽 클릭(새 일정·붙여넣기), 끌어다 놓기 대상
+  card.classList.toggle('today', day === state.today);
+  const w = dowOf(day);
+  const head = el('div', 'cell-head card-head');
+  const num = el('div', 'num', `${parseYmd(day).getDate()}`);
+  if (w === 0 || isRedDay(day)) num.style.color = 'var(--sun)';
+  else if (w === 6) num.style.color = 'var(--sat)';
+  head.append(num, el('span', 'card-dow', DOW[w]));
+  if (day === state.today) head.append(el('span', 'today-tag', '오늘'));
+  const hols = holidaysOn(day);
+  if (hols.length) head.append(el('div', 'hol-name' + (isRedDay(day) ? '' : ' observance'), hols.map((h) => h.name).join(', ')));
+  card.append(head);
+  const list = el('div', 'card-list');
+  const evs = eventsOn(day);
+  if (!evs.length) list.append(el('div', 'card-empty', '일정 없음'));
+  evs.forEach((ev) => list.append(chip(ev, day)));
+  card.append(list);
+  card.title = '두 번 클릭: 일 상세 · 오른쪽 클릭: 새 일정';
+}
+
+// 지금 화면에 보이는 자리 (transition 중이면 중간 값)
+function curBox(node) {
+  const s = getComputedStyle(node);
+  return { left: parseFloat(s.left), top: parseFloat(s.top), width: parseFloat(s.width), height: parseFloat(s.height) };
+}
+
+function setBox(node, r) {
+  node.style.left = r.left + 'px';
+  node.style.top = r.top + 'px';
+  node.style.width = r.width + 'px';
+  node.style.height = r.height + 'px';
+}
+
+function updateSel(grid) {
+  const cell = grid.querySelector('.cell.sel');
+  const key = grid.dataset.month + '|' + (state.zoomWeek || '') + '|' + (state.prefs?.selFocus ? 1 : 0);
+  let frame = grid.querySelector('.sel-frame');
+  let card = grid.querySelector('.sel-card');
+  grid.querySelectorAll('.cell.under-card').forEach((c) => c.classList.remove('under-card'));
+  if (!cell) {
+    frame?.remove();
+    card?.remove();
+    selFx = null;
+    return;
+  }
+  if (!frame) {
+    frame = el('div', 'sel-frame');
+    grid.append(frame);
+  }
+  if (state.prefs?.selFocus) {
+    if (!card) {
+      card = el('div', 'sel-card');
+      card.onclick = (e) => e.stopPropagation();
+      card.ondblclick = (e) => {
+        if (!suppressClick && !e.target.closest('button')) openDayDetails(card.dataset.day);
+      };
+      grid.append(card);
+    }
+    fillSelCard(card, state.sel);
+  } else card?.remove();
+  frame.classList.toggle('with-card', !!state.prefs?.selFocus);
+
+  const target = selTargetRect(grid, cell);
+  // 이미 떠 있는 테두리가 있으면 그 현재 자리(움직이는 중이면 중간 자리)에서 출발
+  if (selFx && frame.style.left) selFx.rect = curBox(frame);
+  const from = selFx && selFx.key === key && !motionOff.matches ? selFx.rect : null;
+  const boxes = card && state.prefs?.selFocus ? [frame, card] : [frame];
+  for (const b of boxes) {
+    b.classList.remove('anim');
+    setBox(b, from || target);
+  }
+  if (from) {
+    void frame.offsetWidth; // 시작 자리를 먼저 그린 뒤 움직임 시작
+    for (const b of boxes) {
+      b.classList.add('anim');
+      setBox(b, target);
+    }
+  }
+  selFx = { key, rect: target };
+
+  // 카드에 가려진 칸은 흐리게
+  if (state.prefs?.selFocus) {
+    const g = grid.getBoundingClientRect();
+    grid.querySelectorAll('.cell').forEach((c) => {
+      if (c === cell) return;
+      const r = c.getBoundingClientRect();
+      const ox = Math.min(r.right - g.left, target.left + target.width) - Math.max(r.left - g.left, target.left);
+      const oy = Math.min(r.bottom - g.top, target.top + target.height) - Math.max(r.top - g.top, target.top);
+      if (ox > 2 && oy > 2) c.classList.add('under-card');
+    });
   }
 }
 
@@ -733,30 +840,9 @@ function renderAgenda() {
   dayList(panel, state.sel);
 }
 
-// 선택한 칸 크게 보기에서는 첫 클릭에 칸 배치가 바뀌므로, 두 번째 클릭이 옆 칸에 떨어질 수 있음.
-// 그래서 방금 클릭으로 고른 날을 잠깐 기억해 두고, 두 번 클릭은 그 날로 처리함.
-let focusClick = null;
-function focusClickDay(day) {
-  // 그 사이 다른 방법(오늘 버튼·방향키)으로 날짜가 바뀌었으면 기억한 날은 쓰지 않음
-  return focusClick && focusClick.day === state.sel && Date.now() - focusClick.t < 800 ? focusClick.day : day;
-}
-
-function selectMonthCell(cell, e) {
+function selectMonthCell(cell) {
   const grid = cell.closest('.grid');
   const day = cell.dataset.day;
-  if (state.prefs?.selFocus) {
-    // 두 번 클릭의 두 번째 클릭은 무시 (배치가 바뀐 뒤 옆 칸을 고르지 않게)
-    if (e?.detail > 1 && focusClick && Date.now() - focusClick.t < 800) return;
-    if (state.sel !== day) {
-      focusClick = { day, t: Date.now() };
-      state.monthAnchor = day.startsWith(grid.dataset.month) ? null : grid.dataset.month + '-01';
-      state.sel = day;
-      $('#agendaPanel').scrollTop = 0;
-      render(); // 칸 크기가 바뀌므로 달력을 다시 그림 (목록·스티커도 함께)
-      $('#view .cell.sel')?.focus({ preventScroll: true });
-      return;
-    }
-  }
   const previous = grid.querySelector('.cell.sel');
   if (previous !== cell) {
     previous?.classList.remove('sel');
@@ -770,6 +856,7 @@ function selectMonthCell(cell, e) {
     updateQuickDate();
     renderAgenda();
     $('#agendaPanel').scrollTop = 0;
+    updateSel(grid); // 테두리(와 카드)가 새 칸으로 미끄러져 감
     if (typeof renderStickers === 'function') renderStickers();
   }
   cell.focus({ preventScroll: true });
@@ -1310,7 +1397,7 @@ async function copyTo(ev, day) {
 }
 
 // 끌어다 놓기: 일정을 다른 날짜 칸(월·기간 크게 보기)이나 날짜 제목(주·일 목록)에 놓음. Ctrl 을 누른 채 놓으면 복사
-const dropDayOf = (t) => t?.closest?.('.cell[data-day], .rz-cell[data-day], .day-head[data-day], .ev[data-day], .empty[data-day]');
+const dropDayOf = (t) => t?.closest?.('.cell[data-day], .sel-card[data-day],.rz-cell[data-day], .day-head[data-day], .ev[data-day], .empty[data-day]');
 const DRAG_TYPE = 'application/x-calendar-widget-event'; // 이 위젯에서 시작한 끌기인지 확인용
 let grabOffset = 0; // 여러 날 일정의 가운데를 잡았을 때, 잡은 날짜가 시작일에서 며칠 뒤인지
 let renderPending = false; // 끄는 중에 다시 그리기가 오면 끝난 뒤로 미룸
@@ -1653,6 +1740,7 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeT);
   resizeT = setTimeout(() => {
     if (applyScale()) return; // 크기가 바뀌면 resize 가 한 번 더 와서 그때 다시 그림
+    selFx = null; // 창 크기가 바뀌면 선택 테두리는 움직이지 않고 바로 새 자리에
     if (state.view === 'month') render();
     renderDecor();
   }, 120);

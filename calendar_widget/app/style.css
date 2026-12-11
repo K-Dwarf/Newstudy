@@ -116,11 +116,10 @@ input[type=range]:focus-visible, input[type=checkbox]:focus-visible { outline: 2
 .cell.sat { border-right: none; }
 .cell.other { opacity: 0.38; }
 /* 선택한 날: 흰 테두리 (오늘 표시와 헷갈리지 않게 색을 다르게) */
-.cell.sel { background: rgb(255 255 255 / 0.06); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55); }
+.cell.sel { background: rgb(255 255 255 / 0.06); } /* 테두리는 .sel-frame 이 그림 */
 .cell:hover:not(.sel):not(.today) { background: rgb(255 255 255 / 0.03); }
 /* 오늘: 칸 전체를 파랗게 + 두꺼운 테두리 + "오늘" 글자 */
 .cell.today { background: rgb(91 141 239 / 0.24); box-shadow: inset 0 0 0 2px var(--today); opacity: 1; }
-.cell.today.sel { box-shadow: inset 0 0 0 2px var(--today), inset 0 0 0 3px rgb(255 255 255 / 0.7); }
 .today-tag {
   font-size: 10.5px; line-height: 15px; padding: 0 5px; margin-left: 3px; border-radius: 8px;
   background: var(--today); color: #fff; font-weight: 600; white-space: nowrap; text-shadow: none;
@@ -139,9 +138,34 @@ input[type=range]:focus-visible, input[type=checkbox]:focus-visible { outline: 2
 .cell.zoom-row { overflow: hidden; }
 /* 크게 보는 주: 제목을 줄바꿈해서 끝까지 보여 줌 */
 .cell.zoom-row .chip { font-size: 12.5px; line-height: 16px; white-space: normal; word-break: break-all; text-overflow: clip; flex: 0 0 auto; }
-/* 선택한 날짜 칸 크게 보기 (설정에서 켬): 그 칸의 열·줄이 넓어지고 글자도 조금 크게 */
-.cell.focus .num { font-size: 15px; font-weight: 600; }
-.cell.focus .chip { font-size: 12.5px; line-height: 16px; white-space: normal; word-break: break-all; text-overflow: clip; flex: 0 0 auto; }
+/* 선택 테두리: 달력 위에 한 장 떠 있고, 선택이 바뀌면 새 칸으로 미끄러져 감 */
+.sel-frame {
+  position: absolute; z-index: 4; pointer-events: none; box-sizing: border-box;
+  border: 1.5px solid rgb(255 255 255 / 0.8); border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 0 10px rgb(255 255 255 / 0.12);
+}
+.sel-frame.with-card { border-radius: 8px; border-width: 2px; }
+.sel-frame.anim, .sel-card.anim {
+  transition: left 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.24s cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* 선택한 날짜 카드 (설정 "선택한 날짜 칸을 크게 보기"): 다른 칸 위에 떠서 1.5배 */
+.sel-card {
+  position: absolute; z-index: 3; box-sizing: border-box; border-radius: 8px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 3px; padding: 5px 7px; cursor: default;
+  background: rgb(38 44 58); box-shadow: 0 10px 28px rgb(0 0 0 / 0.5);
+}
+.sel-card.today { background: rgb(42 56 88); }
+.sel-card .num { font-size: 16px; font-weight: 600; line-height: 22px; }
+.sel-card.today .num { background: var(--today); color: #fff !important; border-radius: 11px; min-width: 22px; text-align: center; }
+.card-dow { font-size: 12px; color: var(--muted); margin-left: 4px; }
+.card-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.sel-card .chip { font-size: 12.5px; line-height: 17px; white-space: normal; word-break: break-all; text-overflow: clip; flex: 0 0 auto; }
+.card-empty { font-size: 12px; color: var(--muted); padding: 2px; }
+/* 카드에 가려진 칸은 흐리게 */
+.cell.under-card { opacity: 0.45; transition: opacity 0.2s; }
+.cell.other.under-card { opacity: 0.2; } /* 옆 달 칸은 원래 흐리므로 더 흐리게 */
+@media (prefers-reduced-motion: reduce) { .sel-frame.anim, .sel-card.anim { transition: none; } }
 /* 끌어서 기간 고르는 중 */
 .cell.drag { background: rgb(255 179 107 / 0.18) !important; }
 /* 여러 날 일정 막대 */
