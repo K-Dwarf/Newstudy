@@ -46,6 +46,7 @@ function prefs() {
     opacity: Number(s.opacity) || 1,
     bgOpacity: Number.isFinite(Number(s.bgOpacity)) ? Number(s.bgOpacity) : 0.92,
     showHolidays: s.showHolidays !== false,
+    selFocus: !!s.selFocus, // 월 달력에서 선택한 날짜 칸을 크게 (기본 꺼짐)
     readable: s.readable !== false,
     calendars: shownCalendars(),
     uiScale: s.uiScale === undefined ? 'auto' : s.uiScale,
@@ -292,6 +293,7 @@ handle('app:setUiScale', (v) => {
   return store.saveSettings({ uiScale: val }).uiScale;
 });
 handle('app:setShowHolidays', (on) => store.saveSettings({ showHolidays: !!on }).showHolidays);
+handle('app:setSelFocus', (on) => !!store.saveSettings({ selFocus: !!on }).selFocus);
 handle('win:alwaysOnTop', (on) => {
   if (on && pinned) applyPin(false);
   win.setAlwaysOnTop(!!on);

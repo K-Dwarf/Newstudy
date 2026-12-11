@@ -410,6 +410,17 @@ function renderMonth(view) {
     ? weekStarts.map((w) => (w === state.zoomWeek ? 'minmax(0, 4fr)' : 'minmax(0, 1fr)')).join(' ')
     : '';
   grid.classList.toggle('zoomed', !!state.zoomWeek);
+  // 선택한 날짜 칸 크게 보기 (설정): 선택한 날의 열은 넓게, 그 주는 높게
+  const focusWeek = state.prefs?.selFocus ? weekStarts.find((ws) => state.sel >= ws && state.sel <= addDays(ws, 6)) : null;
+  const focusCol = focusWeek ? dayDiff(focusWeek, state.sel) : -1;
+  const cols = focusCol >= 0
+    ? '14px ' + [0, 1, 2, 3, 4, 5, 6].map((i) => (i === focusCol ? 'minmax(0, 2fr)' : 'minmax(0, 1fr)')).join(' ')
+    : '';
+  dow.style.gridTemplateColumns = cols;
+  grid.style.gridTemplateColumns = cols;
+  if (focusWeek && !state.zoomWeek) {
+    grid.style.gridTemplateRows = weekStarts.map((w) => (w === focusWeek ? 'minmax(0, 2fr)' : 'minmax(0, 1fr)')).join(' ');
+  }
   const weeks = [];
   for (const ws of weekStarts) {
     const on = ws === state.zoomWeek;
@@ -435,6 +446,7 @@ function renderMonth(view) {
       cell.classList.toggle('sun', w === 0);
       cell.classList.toggle('sat', w === 6);
       cell.classList.toggle('zoom-row', on);
+      cell.classList.toggle('focus', !!focusWeek && day === state.sel);
       const head = el('div', 'cell-head');
       head.append(el('div', 'num', String(parseYmd(day).getDate())));
       if (day === state.today) head.append(el('span', 'today-tag', '오늘'));
@@ -446,9 +458,9 @@ function renderMonth(view) {
         cell.classList.toggle('hol', isRedDay(day));
       }
       cell.append(head);
-      cell.onclick = () => { if (!suppressClick) selectMonthCell(cell); };
+      cell.onclick = (e) => { if (!suppressClick) selectMonthCell(cell, e); };
       cell.ondblclick = (e) => {
-        if (!suppressClick && !e.target.closest('button')) openDayDetails(day);
+        if (!suppressClick && !e.target.closest('button')) openDayDetails(focusClickDay(day));
       };
       cell.title = '클릭: 날짜 선택 · 두 번 클릭 또는 Enter: 일 상세 · 오른쪽 클릭: 새 일정';
       cell.tabIndex = day === state.sel ? 0 : -1;
@@ -487,11 +499,11 @@ function renderMonth(view) {
     .find((node) => node.matches('.cell') && grid.contains(node));
   bars.onclick = (e) => {
     const cell = cellUnderBar(e);
-    if (cell && !suppressClick) selectMonthCell(cell);
+    if (cell && !suppressClick) selectMonthCell(cell, e);
   };
   bars.ondblclick = (e) => {
     const cell = cellUnderBar(e);
-    if (cell && !suppressClick) openDayDetails(cell.dataset.day);
+    if (cell && !suppressClick) openDayDetails(focusClickDay(cell.dataset.day));
   };
   grid.append(bars);
   wrap.append(dow, grid);
@@ -519,6 +531,7 @@ function renderMonth(view) {
     // 칸 높이에 맞춰 보이는 일정 수 결정 (주마다 높이가 다를 수 있음)
     // 크게 보는 주는 개수 제한 없이 모두 보여 주고, 칸 안에서 스크롤
     const zoomRow = wk.start === state.zoomWeek;
+    const focusRow = wk.start === focusWeek;
     const h = wk.cells[0][0].clientHeight;
     const max = zoomRow ? 999 : Math.max(0, Math.floor((h - 24) / 17)); // 한 줄도 안 들어가면 0 (+숫자로만 표시)
     const lanesShown = Math.min(laneEnd.length, max);
@@ -530,9 +543,11 @@ function renderMonth(view) {
       const shownHere = here.filter((m) => m.lane < lanesShown);
       const gaps = shownHere.length ? Math.max(...shownHere.map((m) => m.lane)) + 1 : 0;
       for (let k = 0; k < gaps; k++) cell.append(el('div', 'lane-gap'));
-      let show = Math.max(0, Math.min(singles.length, max - gaps));
+      // 크게 보는 칸(선택한 날)은 제목을 줄바꿈하므로, 일단 다 넣고 넘친 것만 뺌
+      const bigCell = focusRow && i === focusCol;
+      let show = Math.max(0, Math.min(singles.length, (bigCell ? 999 : max) - gaps));
       singles.slice(0, show).forEach((ev) => cell.append(chip(ev, day)));
-      if (zoomRow) {
+      if (zoomRow || bigCell) {
         // 크게 보는 주: 칸 아래로 넘친 일정은 빼고 개수로 표시 (스크롤하면 막대와 어긋나므로 스크롤 없음)
         const bottom = cell.getBoundingClientRect().bottom - 2;
         const chips = [...cell.querySelectorAll('.chip')];
@@ -718,9 +733,30 @@ function renderAgenda() {
   dayList(panel, state.sel);
 }
 
-function selectMonthCell(cell) {
+// 선택한 칸 크게 보기에서는 첫 클릭에 칸 배치가 바뀌므로, 두 번째 클릭이 옆 칸에 떨어질 수 있음.
+// 그래서 방금 클릭으로 고른 날을 잠깐 기억해 두고, 두 번 클릭은 그 날로 처리함.
+let focusClick = null;
+function focusClickDay(day) {
+  // 그 사이 다른 방법(오늘 버튼·방향키)으로 날짜가 바뀌었으면 기억한 날은 쓰지 않음
+  return focusClick && focusClick.day === state.sel && Date.now() - focusClick.t < 800 ? focusClick.day : day;
+}
+
+function selectMonthCell(cell, e) {
   const grid = cell.closest('.grid');
   const day = cell.dataset.day;
+  if (state.prefs?.selFocus) {
+    // 두 번 클릭의 두 번째 클릭은 무시 (배치가 바뀐 뒤 옆 칸을 고르지 않게)
+    if (e?.detail > 1 && focusClick && Date.now() - focusClick.t < 800) return;
+    if (state.sel !== day) {
+      focusClick = { day, t: Date.now() };
+      state.monthAnchor = day.startsWith(grid.dataset.month) ? null : grid.dataset.month + '-01';
+      state.sel = day;
+      $('#agendaPanel').scrollTop = 0;
+      render(); // 칸 크기가 바뀌므로 달력을 다시 그림 (목록·스티커도 함께)
+      $('#view .cell.sel')?.focus({ preventScroll: true });
+      return;
+    }
+  }
   const previous = grid.querySelector('.cell.sel');
   if (previous !== cell) {
     previous?.classList.remove('sel');
@@ -1083,6 +1119,7 @@ function refreshSettings() {
     $('#optPinDesktop').disabled = !state.prefs.pinSupported;
     $('#optPinDesktop').parentElement.title = state.prefs.pinSupported ? '' : '윈도우에서만 쓸 수 있습니다.';
     $('#optHolidays').checked = state.prefs.showHolidays;
+    $('#optSelFocus').checked = !!state.prefs.selFocus;
     const us = String(state.prefs.uiScale ?? 'auto');
     $('#optUiScale').value = [...$('#optUiScale').options].some((o) => o.value === us) ? us : '';
     applyLookPrefs();
@@ -1136,6 +1173,10 @@ $('#optHolidays').onchange = async (e) => {
   state.holidayWarned = false;
   if (!state.prefs.showHolidays) state.holidays = {};
   load();
+};
+$('#optSelFocus').onchange = async (e) => {
+  state.prefs.selFocus = await call(cal.setSelFocus, e.target.checked).catch(() => e.target.checked);
+  render();
 };
 $('#optOnTop').onchange = (e) => setOnTop(e.target.checked);
 $('#btnSettings').onclick = async () => {

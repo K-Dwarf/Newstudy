@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('cal', {
   prefs: call('app:prefs'),
   setAutostart: call('app:setAutostart'),
   setShowHolidays: call('app:setShowHolidays'),
+  setSelFocus: call('app:setSelFocus'),
   setUiScale: call('app:setUiScale'),
   setAlwaysOnTop: call('win:alwaysOnTop'),
   setPinDesktop: call('win:pinDesktop'),
