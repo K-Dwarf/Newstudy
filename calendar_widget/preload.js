@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('cal', {
   calendarColor: call('cal:calendarColor'),
   create: call('cal:create'),
   update: call('cal:update'),
+  setCompleted: call('cal:setCompleted'),
   remove: call('cal:delete'),
   move: call('cal:move'),
   copy: call('cal:copy'),

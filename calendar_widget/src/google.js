@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { shell } = require('electron');
 const store = require('./store');
-const { toGoogleBody, moveBody, copyBody, fromGoogleEvent } = require('./eventFormat');
+const { toGoogleBody, moveBody, copyBody, completionBody, fromGoogleEvent } = require('./eventFormat');
 
 // calendar.events   : 내 일정 보기/추가/수정/삭제
 // calendar.readonly : 공개 캘린더(대한민국 공휴일) 읽기
@@ -431,6 +431,12 @@ async function updateEvent(id, input, calId) {
   return { ...fromGoogleEvent(ev), calendarId: calId || 'primary' };
 }
 
+async function setCompleted(id, calId, completed) {
+  const url = `${eventsUrl(calId)}/${encodeURIComponent(id)}?sendUpdates=none`;
+  const ev = await api('PATCH', url, completionBody(completed));
+  return { ...fromGoogleEvent(ev), calendarId: calId || 'primary' };
+}
+
 // 날짜만 바꿔 옮김 (제목·메모·알림·색은 그대로). 반복 일정은 이 날짜 것만
 async function moveEvent(id, calId, dates) {
   const ev = await api('PATCH', `${eventsUrl(calId)}/${encodeURIComponent(id)}`, moveBody(dates));
@@ -463,6 +469,7 @@ module.exports = {
   calendarColor,
   createEvent,
   updateEvent,
+  setCompleted,
   moveEvent,
   copyEvent,
   deleteEvent,

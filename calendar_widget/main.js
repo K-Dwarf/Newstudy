@@ -266,6 +266,7 @@ handle('cal:calendarColor', () => backend.calendarColor());
 handle('cal:holidays', (timeMin, timeMax) => backend.listHolidays(String(timeMin), String(timeMax)));
 handle('cal:create', (input) => backend.createEvent(input));
 handle('cal:update', (id, input, calId) => backend.updateEvent(String(id), input, calId ? String(calId) : 'primary'));
+handle('cal:setCompleted', (id, calId, completed) => backend.setCompleted(String(id), calId ? String(calId) : 'primary', completed === true));
 // 일정 옮기기·복사: 날짜 값만 받아서 넘김 (형식 검사는 eventFormat.validate)
 const datesArg = (d) => ({
   allDay: !!d?.allDay,

@@ -78,7 +78,10 @@ async function call(fn, ...args) {
 
 // 일정 색: 일정에 지정한 색 → 그 일정이 있는 캘린더 색 → 내 구글 캘린더 색 → 기본 파랑
 function calInfo(id) { return (state.calendars || []).find((c) => c.id === (id || 'primary')) || null; }
+function eventTitle(ev) { return ev.completed ? '✓ ' + ev.title : ev.title; }
+
 function colorOf(ev) {
+  if (ev.completed) return '#69d6a1';
   const other = ev.calendarId && ev.calendarId !== 'primary' ? calInfo(ev.calendarId)?.color : null;
   return COLORS[ev.colorId] || other || state.calColor || DEFAULT_COLOR;
 }
@@ -352,7 +355,7 @@ function chip(ev, day) {
     else if (ev.endDate === day) lead = '~' + ev.endTime + ' ';
     else lead = '… ';
   }
-  const c = el('div', 'chip' + (ev.allDay ? '' : ' timed'), lead + ev.title);
+  const c = el('div', 'chip' + (ev.allDay ? '' : ' timed'), lead + eventTitle(ev));
   wireEv(c, ev);
   c.style.setProperty('--c', colorOf(ev));
   if (ev.allDay) {
@@ -564,7 +567,7 @@ function renderMonth(view) {
       const contL = ev.startMs < parseYmd(days[m.s]).getTime();
       const contR = ev.endMs > parseYmd(addDays(days[m.e], 1)).getTime();
       const b = el('div', 'bar' + (contL ? ' cl' : '') + (contR ? ' cr' : ''),
-        (!ev.allDay && !contL ? ev.startTime + ' ' : '') + ev.title);
+        (!ev.allDay && !contL ? ev.startTime + ' ' : '') + eventTitle(ev));
       b.style.left = sr.left - gridRect.left + 3 + 'px';
       b.style.width = er.right - sr.left - 6 + 'px';
       b.style.top = gr.top - gridRect.top + 'px';
@@ -756,7 +759,7 @@ function renderRangeZoom(view, { from, to } = state.rangeZoom) {
       wireEv(row, ev);
       row.style.setProperty('--c', colorOf(ev));
       row.append(el('div', 'time', timeText(ev, day)));
-      row.append(el('div', 'title', ev.title));
+      row.append(el('div', 'title', eventTitle(ev)));
       if (ev.description) row.append(el('div', 'desc', ev.description));
       row.title = `${ev.title}\n${rangeText(ev)}`;
       row.tabIndex = 0;
@@ -799,9 +802,10 @@ function renderSearch(view) {
     }
     const row = el('div', 'ev' + (ev.endMs < Date.now() ? ' past' : ''));
     row.style.setProperty('--c', colorOf(ev));
+    wireEv(row, ev, false);
     row.append(el('div', 'time', timeText(ev, ev.startDate)));
     const body = el('div', 'title');
-    body.append(el('div', null, ev.title));
+    body.append(el('div', null, eventTitle(ev)));
     if (ev.description) body.append(el('div', 'desc', ev.description));
     row.append(body);
     row.title = `${ev.title}\n${rangeText(ev)}`;
@@ -844,7 +848,7 @@ function dayList(container, day) {
     row.style.setProperty('--c', colorOf(ev));
     row.append(el('div', 'time', timeText(ev, day)));
     const body = el('div', 'title');
-    body.append(el('div', null, ev.title));
+    body.append(el('div', null, eventTitle(ev)));
     if (ev.description) body.append(el('div', 'desc', ev.description));
     row.append(body);
     row.onclick = () => openEvent(ev);
@@ -1351,10 +1355,11 @@ let dragEv = null; // 끌고 있는 일정
 let clip = null; // 잘라내기/복사해 둔 일정 { ev, mode: 'cut' | 'copy' }
 
 // 일정 요소에 끌기·오른쪽 클릭을 붙임
-function wireEv(node, ev) {
+function wireEv(node, ev, draggable = true) {
   evOf.set(node, ev);
   node.classList.add('evnode');
-  node.draggable = true;
+  node.classList.toggle('completed', ev.completed);
+  node.draggable = draggable;
 }
 
 // ev 를 targetDay 로 옮겼을 때의 날짜 (기간·시간은 그대로)
@@ -1373,6 +1378,28 @@ const datesOf = (ev) => ({ allDay: ev.allDay, startDate: ev.startDate, endDate: 
 function refreshAfterEdit() {
   load();
   if (state.search.open && state.search.results) runSearch();
+}
+
+const completionPending = new Set();
+
+async function toggleCompleted(ev) {
+  const calId = ev.calendarId || 'primary';
+  const key = JSON.stringify([calId, ev.id]);
+  if (!canEditEv(ev) || completionPending.has(key)) return;
+  completionPending.add(key);
+  try {
+    const saved = await call(cal.setCompleted, ev.id, calId, !ev.completed);
+    for (const item of [...state.events, ...(state.search.results || [])]) {
+      if ((item.calendarId || 'primary') === calId && item.id === ev.id) item.completed = saved.completed;
+    }
+    render();
+    refreshAfterEdit();
+    toast(saved.completed ? '완료로 표시했습니다.' : '완료 표시를 해제했습니다.');
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    completionPending.delete(key);
+  }
 }
 
 async function moveTo(ev, day) {
@@ -1535,6 +1562,7 @@ document.addEventListener('contextmenu', (e) => {
     const roHint = '보기 전용 캘린더의 일정입니다';
     showMenu(e.clientX, e.clientY, [
       { label: ro ? '자세히 보기' : '수정…', fn: () => openEvent(ev) },
+      { label: ev.completed ? '완료 해제' : '완료로 표시', disabled: ro, hint: ro ? roHint : '', fn: () => toggleCompleted(ev) },
       '-',
       { label: '다른 날짜로 옮기기…', disabled: ro, hint: ro ? roHint : '', fn: () => pickDate(ev, 'move') },
       { label: '다른 날짜로 복사…', fn: () => pickDate(ev, 'copy') },

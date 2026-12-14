@@ -1,6 +1,6 @@
 'use strict';
 // 테스트용 가짜 캘린더 (npm run demo). 구글에 연결하지 않고 메모리에만 저장합니다.
-const { toGoogleBody, moveBody, copyBody, fromGoogleEvent, ymd, addDays } = require('./eventFormat');
+const { toGoogleBody, moveBody, copyBody, completionBody, fromGoogleEvent, ymd, addDays } = require('./eventFormat');
 
 let seq = 1;
 const events = new Map();
@@ -128,6 +128,18 @@ module.exports = {
     if ((events.get(id)._cal || 'primary') !== 'primary') throw new Error('읽기 전용 캘린더의 일정은 바꿀 수 없습니다.');
     const ev = { ...events.get(id), ...toGoogleBody(input) };
     events.set(id, ev);
+    return toEvent(ev);
+  },
+  async setCompleted(id, calId, completed) {
+    const ev = events.get(id);
+    if (!ev || ev._cal !== calId) throw new Error('이미 삭제된 일정입니다.');
+    if (calId !== 'primary') throw new Error('읽기 전용 캘린더의 일정입니다.');
+    const properties = ev.extendedProperties || {};
+    const privateProps = { ...properties.private, ...completionBody(completed).extendedProperties.private };
+    for (const key of Object.keys(privateProps)) {
+      if (privateProps[key] === null) delete privateProps[key];
+    }
+    ev.extendedProperties = { ...properties, private: privateProps };
     return toEvent(ev);
   },
   async moveEvent(id, calId, dates) {

@@ -188,6 +188,7 @@ input[type=range]:focus-visible, input[type=checkbox]:focus-visible { outline: 2
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--chip-fg, #fff);
 }
 .chip.timed { background: transparent !important; color: var(--text); padding-left: 1px; }
+.chip.timed.completed { color: var(--c); font-weight: 600; }
 .chip.timed::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: var(--c); margin-right: 3px; vertical-align: 1px; }
 .cell-head { display: flex; align-items: center; justify-content: flex-start; min-width: 0; }
 .more { font-size: 11px; color: var(--muted); padding-right: 2px; margin-left: auto; flex: 0 0 auto; }
@@ -399,6 +400,8 @@ input[type=range] { padding: 0; accent-color: var(--accent); }
 dialog input:disabled, dialog select:disabled, dialog textarea:disabled { opacity: 0.6; cursor: not-allowed; }
 
 /* ---------- 일정 옮기기·복사 ---------- */
+.ev.completed, .rz-ev.completed { opacity: 1; }
+.ev.completed .title, .rz-ev.completed .title { color: var(--c); }
 .evnode { cursor: pointer; }
 .evnode:active { cursor: grabbing; }
 body.ev-dragging .bar { pointer-events: none; } /* 끄는 동안 막대 아래 날짜 칸에도 놓을 수 있게 (주·일 목록의 일정 행은 날짜를 갖고 있어 그대로 둠) */

@@ -87,6 +87,12 @@ function toGoogleBody(input) {
   return body;
 }
 
+const COMPLETION_PROPERTY = 'calendarWidgetCompleted';
+
+function completionBody(completed) {
+  return { extendedProperties: { private: { [COMPLETION_PROPERTY]: completed ? 'true' : null } } };
+}
+
 function fromGoogleEvent(ev) {
   const allDay = !!ev.start?.date;
   let startDate, startTime, endDate, endTime, startMs, endMs;
@@ -131,6 +137,7 @@ function fromGoogleEvent(ev) {
     startMs,
     endMs,
     colorId: ev.colorId || null,
+    completed: ev.extendedProperties?.private?.[COMPLETION_PROPERTY] === 'true',
     htmlLink: ev.htmlLink || null,
     recurring: !!ev.recurringEventId,
     reminder,
@@ -166,4 +173,4 @@ function NO_REMINDERS() {
   return { useDefault: false, overrides: [] };
 }
 
-module.exports = { toGoogleBody, toTimeBody, copyBody, moveBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };
+module.exports = { toGoogleBody, toTimeBody, copyBody, moveBody, completionBody, fromGoogleEvent, ymd, addDays, parseYmd, validate };
