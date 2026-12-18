@@ -13,6 +13,7 @@ if (DEMO) app.setPath('userData', path.join(app.getPath('temp'), 'calendar-widge
 const store = require('./src/store');
 const pin = require('./src/desktopPin');
 const decor = require('./src/decor');
+const tori = require('./src/tori');
 const backend = DEMO ? require('./src/demo') : require('./src/google');
 
 const MIN_W = 360;
@@ -53,6 +54,10 @@ function prefs() {
     pinDesktop: pinned,
     pinSupported: pin.supported(),
     autostart: app.getLoginItemSettings().openAtLogin,
+    // 토리 (캘린더 안 도토리 요정): 보이기 기본 켜짐, 일정 반응 기본 켜짐, 클로드에 일정 제목 보내기는 기본 꺼짐
+    toriOn: s.toriOn !== false,
+    toriReact: s.toriReact !== false,
+    toriShare: s.toriShare === true,
     packaged: app.isPackaged,
     demo: DEMO,
     version: app.getVersion(),
@@ -217,6 +222,15 @@ function updateTrayMenu() {
           notifyPrefs();
         },
       },
+      {
+        label: '토리 보이기',
+        type: 'checkbox',
+        checked: p.toriOn,
+        click: (item) => {
+          store.saveSettings({ toriOn: item.checked });
+          notifyPrefs();
+        },
+      },
       { type: 'separator' },
       { label: '종료', click: () => app.quit() },
     ]),
@@ -338,6 +352,24 @@ handle('app:openLink', (url) => {
   if (u.protocol !== 'https:' || !okHost) throw new Error('열 수 없는 주소입니다.');
   return shell.openExternal(u.toString());
 });
+
+// 토리 설정 (켜기/끄기, 일정 반응, 일정 제목 공유)
+handle('tori:setPref', (key, on) => {
+  if (!['toriOn', 'toriReact', 'toriShare'].includes(key)) throw new Error('알 수 없는 설정입니다.');
+  store.saveSettings({ [key]: !!on });
+  notifyPrefs();
+  return prefs();
+});
+handle('tori:info', () => tori.info());
+handle('tori:update', (patch) => tori.update(patch));
+handle('tori:history', () => tori.history());
+handle('tori:send', (text, schedule) => {
+  // 일정 제목은 사용자가 "토리에게 일정 제목 알려주기"를 켰을 때만 넘김 (화면 쪽 실수로 새지 않게 여기서 한 번 더 확인)
+  const share = store.getSettings().toriShare === true;
+  return tori.send(String(text || ''), share ? String(schedule || '') : '');
+});
+handle('tori:reset', () => tori.reset());
+handle('tori:login', () => tori.openLogin());
 
 handle('decor:get', () => decor.get());
 handle('decor:save', (d, cleanup) => decor.save(d, cleanup !== false));

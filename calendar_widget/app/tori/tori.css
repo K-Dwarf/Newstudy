@@ -1,0 +1,100 @@
+/* 토리 (캘린더 안 도토리 요정) */
+
+/* 토리가 걸어 다니는 길: 달력 아래 얇은 띠. 토리를 끄면 사라져서 달력이 원래 크기로 */
+.tori-lane {
+  flex: 0 0 var(--tori-lane, 40px); position: relative; z-index: 2;
+  border-top: 1px solid var(--line); border-radius: 0 0 10px 10px;
+  background: linear-gradient(to bottom, rgb(25 29 39 / var(--bar-a)), rgb(25 29 39 / var(--bar-a)) 70%, var(--tori-ground, #6d5a8c55) 70%);
+}
+.tori-lane.hidden { display: none; }
+body.tori-on .quick { border-radius: 0; }
+body.tori-on #calendarLayout:has(#agendaPanel:not(.hidden)) #agendaPanel { border-radius: 0; }
+body[data-tori-season="spring"] { --tori-ground: #e98fb244; }
+body[data-tori-season="summer"] { --tori-ground: #5fbf8a44; }
+body[data-tori-season="autumn"] { --tori-ground: #d0884a44; }
+body[data-tori-season="winter"] { --tori-ground: #b9d3ef3d; }
+.tori-acorns {
+  position: absolute; left: 10px; top: 5px; font-size: 11.5px; color: var(--muted); white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 그림 층: 클릭은 기본으로 아래 달력에 그대로 전달. 토리 몸(색칠된 부분) 위에서만 .hot 으로 받음 */
+.tori-layer { position: fixed; inset: 0; z-index: 6; pointer-events: none; overflow: hidden; border-radius: 10px; }
+.tori-layer.hidden { display: none; }
+body.editing .tori-layer { display: none; } /* 스티커 편집 중에는 숨김 */
+.tori-body {
+  position: absolute; left: 0; top: 0; width: var(--tori-w, 104px); height: var(--tori-h, 78px);
+  pointer-events: none; will-change: transform;
+}
+.tori-body.hot { pointer-events: auto; cursor: grab; }
+.tori-body.hot.pat { cursor: pointer; }
+.tori-body.dragging { pointer-events: auto; cursor: grabbing; }
+.tori-body img {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; user-select: none;
+  transform-origin: 50% 100%; -webkit-user-drag: none;
+}
+.tori-badge {
+  position: absolute; right: 18%; top: 14%; font-size: 13px; pointer-events: none;
+  animation: tori-wobble 1.2s ease-in-out infinite;
+}
+.tori-badge.hidden { display: none; }
+@keyframes tori-wobble { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(10deg) translateY(-2px); } }
+
+/* 말풍선 */
+.tori-bubble {
+  position: absolute; left: 0; top: 0; display: none; max-width: min(250px, calc(100vw - 16px));
+  background: #fffaf3; color: #503047; border: 2px solid #503047; border-radius: 14px;
+  padding: 6px 10px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 2px 0 #50304733;
+  word-break: keep-all; overflow-wrap: anywhere; white-space: pre-wrap; text-shadow: none;
+  pointer-events: auto; cursor: pointer;
+}
+.tori-bubble.show { display: block; animation: tori-pop .18s ease-out; }
+.tori-bubble #toriBubbleText { max-height: 96px; overflow-y: auto; }
+.tori-bubble::after {
+  content: ""; position: absolute; left: var(--tail, 50%); bottom: -8px; width: 10px; height: 10px;
+  background: #fffaf3; border-right: 2px solid #503047; border-bottom: 2px solid #503047;
+  transform: translateX(-50%) rotate(45deg);
+}
+@keyframes tori-pop { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.tori-timer {
+  position: absolute; background: #503047; color: #fff1d7; font-size: 11px; border-radius: 8px;
+  padding: 1px 7px; white-space: nowrap; pointer-events: none; text-shadow: none;
+}
+.tori-timer.hidden { display: none; }
+
+/* 하트·별·z 같은 작은 효과 */
+.tori-fx {
+  position: absolute; pointer-events: none; font-size: 15px; color: #e86a92; text-shadow: none;
+  animation: tori-rise 1.4s ease-out forwards;
+}
+.tori-fx.z { color: #b7a8ef; font-weight: bold; font-size: 13px; animation-duration: 2.4s; }
+.tori-fx.acorn { font-size: 16px; animation-duration: 1.8s; }
+.tori-fx.season { font-size: 12px; animation: tori-drift 2.4s ease-in-out forwards; }
+.tori-fx.season.spring { color: #ec80aa; } .tori-fx.season.summer { color: #53b4d7; }
+.tori-fx.season.autumn { color: #d9773a; } .tori-fx.season.winter { color: #b9d8f4; }
+@keyframes tori-rise { from { transform: translateY(0) scale(.7); opacity: 1; } to { transform: translateY(-44px) scale(1.15); opacity: 0; } }
+@keyframes tori-drift { from { opacity: 0; } 20% { opacity: .9; } to { opacity: 0; transform: translate(16px, 60px) rotate(55deg); } }
+
+/* 대화 패널 (투명도·꾸미기 패널과 같은 모양) */
+.tori-chat {
+  top: auto; bottom: calc(var(--tori-lane, 40px) + 50px); right: 8px; width: min(320px, calc(100% - 16px));
+  max-height: min(430px, calc(100% - 110px)); display: flex; flex-direction: column; gap: 6px; overflow: hidden;
+}
+.tori-chat.hidden { display: none; }
+.tori-chat .panel-head { display: flex; align-items: center; gap: 6px; }
+.tori-chat .spacer { flex: 1; }
+.tori-log {
+  flex: 1; min-height: 80px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 2px;
+}
+.tori-msg { max-width: 86%; padding: 6px 9px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; font-size: 12.5px; }
+.tori-msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.tori-msg.tori { align-self: flex-start; background: #fffaf3; color: #503047; border-bottom-left-radius: 4px; }
+.tori-msg.error { align-self: flex-start; background: #3a2328; color: #ffb3b5; border: 1px solid var(--danger); }
+.tori-msg.thinking { align-self: flex-start; color: var(--muted); font-style: italic; background: transparent; }
+.tori-chat .note { margin: 0; font-size: 11px; }
+.tori-chat-form { display: flex; gap: 6px; align-items: flex-end; }
+.tori-chat-form textarea {
+  flex: 1; resize: none; min-height: 38px; max-height: 90px; font: inherit; font-size: 12.5px;
+  background: #11141b; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+}

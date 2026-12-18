@@ -1,0 +1,781 @@
+// 토리 - 캘린더 위젯 안에 사는 도토리 요정
+// app.js 다음에 읽힘. app.js 의 state·call·toast·showMenu·render 등을 그대로 씀.
+// 캘린더에서 일어난 일은 app.js 의 calHook() 가 'calwidget' 이벤트로 알려 줌.
+(function () {
+  'use strict';
+  const C = window.cal;
+  const FRAMES = 'walk_a walk_b walk_c walk_d idle blink look stretch sit sleep happy held talk crouch jump special'.split(' ');
+  const SIZES = { s: [84, 63, 34], m: [104, 78, 40], l: [132, 99, 48] }; // 그림 너비, 높이, 길 높이
+  const MW = 100, MH = 75; // 투명 부분 판정용 마스크 해상도
+  const GRAV = 1500;
+  const SEASON_KO = { spring: '봄', summer: '여름', autumn: '가을', winter: '겨울' };
+
+  const layer = document.getElementById('toriLayer');
+  const body = document.getElementById('toriBody');
+  const img = document.getElementById('toriImg');
+  const badge = document.getElementById('toriBadge');
+  const bubble = document.getElementById('toriBubble');
+  const bubbleText = document.getElementById('toriBubbleText');
+  const timerEl = document.getElementById('toriTimer');
+  const lane = document.getElementById('toriLane');
+  const acornEl = document.getElementById('toriAcorns');
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const hm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+  // ---------- 상태 ----------
+  let enabled = false, reactOn = true, shareOn = false;
+  let info = { pats: 0, acorns: 0, size: 'm', level: { level: 1 }, appearance: { season: 'winter', outfit: 'winter', choice: 'auto' } };
+  let TW = 104, TH = 78, LANE = 40;
+  let x = 40, y = 0, vx = 0, vy = 0;
+  let st = 'idle', stT = 0, stDur = 3, dir = 1, flip = false, frame = 'idle';
+  let walkT = 0, fxT = 0, lift = 0, scaleY = 1, nextBlink = 3, turnSeconds = 2, hopAt = Infinity, movingJump = false;
+  let previousAction = null, landMsg = null, lastAct = Date.now(), lastMumble = 0;
+  let focus = null; // { phase: 'focus'|'break', end, breakMin }
+  let chatOpen = false, thinking = false;
+  let watching = false; // 일정을 끄는 중 / 검색 중
+  let lastHour = new Date().getHours();
+  let raf = 0, prev = 0, nextFlake = 5;
+
+  // ---------- 그림 ----------
+  let alpha = {}, topOf = {}, outfitPath = '', requested = '';
+  function loadFrames(outfit) {
+    if (requested === outfit) return Promise.resolve();
+    requested = outfit;
+    const prefix = 'tori/sprites/' + outfit + '/';
+    const masks = {}, tops = {};
+    return Promise.all(FRAMES.map((n) => new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const c = document.createElement('canvas'); c.width = MW; c.height = MH;
+        const g = c.getContext('2d'); g.drawImage(im, 0, 0, MW, MH);
+        const d = g.getImageData(0, 0, MW, MH).data, a = new Uint8Array(MW * MH);
+        let top = MH;
+        for (let i = 0; i < MW * MH; i++) { a[i] = d[i * 4 + 3]; if (a[i] > 30 && ((i / MW) | 0) < top) top = (i / MW) | 0; }
+        masks[n] = a; tops[n] = top / MH; res();
+      };
+      im.onerror = rej;
+      im.src = prefix + n + '.png';
+    }))).then(() => {
+      if (requested !== outfit) return;
+      alpha = masks; topOf = tops; outfitPath = prefix; img.src = prefix + frame + '.png';
+    }).catch(() => { if (requested === outfit && outfit !== 'winter') { requested = ''; return loadFrames('winter'); } });
+  }
+  function setFrame(n) { if (n !== frame) { frame = n; if (outfitPath) img.src = outfitPath + n + '.png'; } }
+  function setState(s, dur) { st = s; stT = 0; stDur = dur || 3; }
+
+  function applySize() {
+    [TW, TH, LANE] = SIZES[info.size] || SIZES.m;
+    document.documentElement.style.setProperty('--tori-w', TW + 'px');
+    document.documentElement.style.setProperty('--tori-h', TH + 'px');
+    document.documentElement.style.setProperty('--tori-lane', LANE + 'px');
+  }
+  function applyAppearance() {
+    document.body.dataset.toriSeason = info.appearance.outfit;
+    return loadFrames(info.appearance.outfit);
+  }
+  function updateAcorns() {
+    const lv = info.level?.level || 1;
+    acornEl.textContent = `🌰 ${info.acorns} · 친밀도 Lv.${lv}`;
+    acornEl.title = '일정을 완료할 때마다 도토리를 하나씩 모아요. 쓰다듬기·대화·함께한 날로 친밀도가 올라요.';
+  }
+  async function refreshInfo() {
+    const before = info.level?.level || 1;
+    info = await call(C.toriInfo).catch(() => info);
+    updateAcorns();
+    return (info.level?.level || 1) > before;
+  }
+  async function saveInfo(patch) {
+    const before = info.level?.level || 1;
+    info = await call(C.toriUpdate, patch).catch(() => info);
+    updateAcorns();
+    if ((info.level?.level || 1) > before) setTimeout(() => say(`친밀도가 올랐어요! 이제 Lv.${info.level.level}이에요.`, 5000, { noTalk: true }), 900);
+  }
+
+  // ---------- 위치 ----------
+  const W = () => window.innerWidth, H = () => window.innerHeight;
+  const floorY = () => H() - TH - 3;
+  const minX = () => -TW * 0.12;
+  const maxX = () => W() - TW * 0.88 - 16; // 오른쪽 아래 크기 조절 손잡이는 비워 둠
+
+  // ---------- 말풍선 ----------
+  let bubbleTimer = null, pinnedReply = false;
+  function say(text, ms, opt = {}) {
+    if (!enabled || chatOpen || (pinnedReply && !opt.force)) return;
+    bubbleText.textContent = text;
+    bubble.classList.remove('show'); void bubble.offsetWidth; bubble.classList.add('show');
+    bubbleText.scrollTop = 0;
+    pinnedReply = !!opt.reply;
+    clearTimeout(bubbleTimer);
+    ms = ms || Math.min(20000, Math.max(3000, text.length * 110));
+    if (!pinnedReply) bubbleTimer = setTimeout(hideBubble, ms);
+    if (!opt.noTalk && ['idle', 'walk', 'sit', 'talk'].includes(st)) setState('talk', Math.min(ms / 1000, 3.5));
+    placeBubble();
+  }
+  function hideBubble() { clearTimeout(bubbleTimer); pinnedReply = false; bubble.classList.remove('show'); }
+  function placeBubble() {
+    const headY = y - lift + TH * (topOf[frame] ?? 0.2);
+    const cx = x + TW / 2;
+    if (bubble.classList.contains('show')) {
+      const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+      const left = clamp(cx - bw / 2, 6, W() - bw - 6);
+      bubble.style.left = left + 'px';
+      bubble.style.top = Math.max(4, headY - bh - 10) + 'px';
+      bubble.style.setProperty('--tail', clamp(cx - left, 14, bw - 14) + 'px');
+    }
+    if (!timerEl.classList.contains('hidden')) {
+      timerEl.style.left = clamp(cx - timerEl.offsetWidth / 2, 4, W() - timerEl.offsetWidth - 4) + 'px';
+      timerEl.style.top = Math.max(4, headY - timerEl.offsetHeight - 4) + 'px';
+    }
+  }
+  function fx(ch, cls) {
+    const e = document.createElement('div');
+    e.className = 'tori-fx' + (cls ? ' ' + cls : '');
+    e.textContent = ch;
+    e.style.left = (x + TW / 2 + rand(-TW * 0.22, TW * 0.12)) + 'px';
+    e.style.top = (y - lift + TH * (topOf[frame] ?? 0.2) - 8 + rand(-5, 8)) + 'px';
+    layer.appendChild(e);
+    setTimeout(() => e.remove(), 2600);
+  }
+
+  // ---------- 오늘(부터 1주일) 일정 따로 들고 있기 ----------
+  // 달력이 다른 달을 보고 있어도 오늘 일정을 알 수 있게 (app.js 의 state.events 는 보이는 기간만)
+  const week = { items: [], at: 0, ok: false, loading: false, day: '' };
+  async function loadWeek(force) {
+    if (!enabled || week.loading || !state.status?.connected) return;
+    if (!force && Date.now() - week.at < 60 * 1000 && week.day === todayYmd()) return;
+    week.loading = true;
+    try {
+      const t = todayYmd();
+      const res = await call(C.list, parseYmd(t).toISOString(), parseYmd(addDays(t, 7)).toISOString());
+      week.items = (Array.isArray(res) ? res : res.items || []).slice().sort((a, b) => a.startMs - b.startMs);
+      week.ok = true; week.day = t; week.at = Date.now();
+    } catch { week.ok = false; } finally { week.loading = false; }
+  }
+  function todayEvents() {
+    const t = todayYmd();
+    if (!week.ok || week.day !== t) return null;
+    const a = parseYmd(t).getTime(), b = parseYmd(addDays(t, 1)).getTime();
+    return week.items.filter((e) => e.startMs < b && e.endMs > a);
+  }
+  const editable = (e) => typeof canEditEv !== 'function' || canEditEv(e);
+  function nextTimed() { // 아직 시작 안 한 오늘 시간 일정 중 가장 가까운 것
+    const now = Date.now();
+    return (todayEvents() || []).filter((e) => !e.allDay && !e.completed && e.startMs > now).sort((a, b) => a.startMs - b.startMs)[0] || null;
+  }
+  function ongoing() {
+    const now = Date.now();
+    return (todayEvents() || []).find((e) => !e.allDay && !e.completed && e.startMs <= now && e.endMs > now) || null;
+  }
+  function overdue() {
+    const now = Date.now();
+    return (todayEvents() || []).filter((e) => !e.allDay && !e.completed && e.endMs <= now && editable(e));
+  }
+  const FIXED_DAYS = { '01-01': '새해 첫날', '05-05': '어린이날', '12-25': '크리스마스' };
+  function todayHoliday() {
+    const t = todayYmd();
+    const h = (state.holidays?.[t] || []).find((v) => v.isPublic) || (state.holidays?.[t] || [])[0];
+    return h?.name || FIXED_DAYS[t.slice(5)] || '';
+  }
+  function briefing() {
+    const list = todayEvents();
+    if (!state.status?.connected) return '구글 캘린더를 연결하면 오늘 일정을 알려 드릴게요.';
+    if (!list) return '오늘 일정을 아직 못 불러왔어요. 잠시 뒤에 다시 물어봐 주세요.';
+    const hol = todayHoliday();
+    const head = hol ? `오늘은 ${hol}이에요! ` : '';
+    if (!list.length) return head + '오늘은 일정이 없어요. 여유로운 하루 보내요.';
+    const left = list.filter((e) => !e.completed);
+    if (!left.length) return head + `오늘 일정 ${list.length}개를 모두 끝냈어요. 최고예요!`;
+    const nx = nextTimed();
+    const on = ongoing();
+    let s = head + `오늘 일정 ${list.length}개 중 ${left.length}개 남았어요.`;
+    if (on) s += `\n지금은 "${on.title}" 시간이에요 (~${on.endTime}).`;
+    if (nx) s += `\n다음은 ${nx.startTime} "${nx.title}"예요.`;
+    else if (!on) s += '\n남은 건 종일 일정뿐이에요.';
+    return s;
+  }
+  // 클로드에게 보낼 일정 (설정에서 허락했을 때만): 제목과 시각만
+  function scheduleText() {
+    if (!shareOn || !week.ok) return '';
+    const DOWK = ['일', '월', '화', '수', '목', '금', '토'];
+    return week.items.slice(0, 40).map((e) => {
+      const d = parseYmd(e.startDate);
+      const when = `${d.getMonth() + 1}/${d.getDate()}(${DOWK[d.getDay()]}) ${e.allDay ? '종일' : e.startTime + '~' + e.endTime}`;
+      return `- ${when} ${e.title}${e.completed ? ' (완료)' : ''}`;
+    }).join('\n') || '(이번 주 일정 없음)';
+  }
+
+  // ---------- 행동 ----------
+  const SPECIAL = {
+    spring: '킁킁, 벚꽃에서 달콤한 향이 나요!', summer: '딸기 아이스크림 한 입! 앗, 차가워요.',
+    autumn: '팔랑팔랑, 빨간 단풍잎 잡았어요!', winter: '눈을 꼭꼭 뭉쳤어요. 눈사람 만들까요?',
+  };
+  const MUMBLE = {
+    spring: ['머리핀에 벚꽃이 피었어요.', '꽃잎이 팔랑팔랑해요.'],
+    summer: ['밀짚모자 아래는 시원해요.', '시원한 바람이 기다려져요.'],
+    autumn: ['바스락, 낙엽 밟는 소리예요.', '동글동글한 도토리를 주웠어요.'],
+    winter: ['손 시려워요. 호호 불어 볼까요?', '눈송이 하나가 사뿐 내려왔어요.'],
+  };
+  const LINES = ['달력 위가 제일 좋아요.', '오늘도 같이 힘내요!', '물 한 잔 마셨어요?', '어깨 한 번 쭉 펴 볼까요?', '토리는 선생님 팬이에요!'];
+  const CLICK_LINES = ['네, 부르셨어요?', '헤헤, 안녕하세요!', '토리 여기 있어요!', '두 번 누르면 이야기할 수 있어요.'];
+
+  function walk(direction, seconds, hop) {
+    dir = direction; hopAt = hop ? rand(0.8, 1.6) : Infinity; turnSeconds = seconds; walkT = 0;
+    if (flip !== (dir < 0)) setState('turn', 0.22); else setState('walk', seconds);
+  }
+  const speed = () => TW * 0.62; // 그림 크기에 맞춘 걷는 속도 (px/초)
+  function play(action) {
+    if (action === 'walk' || action === 'skip') {
+      const d = x - minX() < TW ? 1 : maxX() - x < TW ? -1 : pick([-1, 1]);
+      walk(d, rand(2.5, 5), action === 'skip');
+    } else if (action === 'follow') {
+      if (!lastMouse) return play('look');
+      const dx = lastMouse.x - (x + TW / 2);
+      if (Math.abs(dx) > TW) walk(Math.sign(dx), Math.min(4, (Math.abs(dx) - TW * 0.6) / speed()), false);
+      else { flip = dx < 0; setState('look', 2); }
+    } else if (action === 'jump') { movingJump = false; setState('crouch', 0.16); }
+    else if (action === 'special') { setState('special', 3.4); say(SPECIAL[info.appearance.outfit], 3200, { noTalk: true }); }
+    else if (action === 'talk') {
+      if (Date.now() - lastMumble < 15 * 60 * 1000) return play('sit');
+      lastMumble = Date.now();
+      setState('idle', 2); say(pick(MUMBLE[info.appearance.outfit].concat(LINES.slice(0, 2 + (info.level?.level || 1)))));
+    } else {
+      const dur = { idle: rand(2, 4), sit: rand(6, 14), sleep: rand(25, 60), look: 2.4, stretch: 2, dance: 3.36 };
+      setState(action, dur[action] || 2);
+    }
+  }
+  function decide() {
+    if (focus && focus.phase === 'focus') return setState('focus', 9999);
+    if (watching) return setState('look', 1.5);
+    const busySoon = !!badge && !badge.classList.contains('hidden');
+    const weights = {
+      walk: 22, skip: 8, jump: 6, dance: 4, stretch: 8, look: busySoon ? 20 : 8, special: 5, follow: 5,
+      sit: ongoing() ? 26 : 14, idle: 10, talk: 3, sleep: Date.now() - lastAct > 5 * 60 * 1000 ? 18 : 2,
+    };
+    delete weights[previousAction];
+    let roll = Math.random() * Object.values(weights).reduce((a, b) => a + b, 0);
+    for (const [a, w] of Object.entries(weights)) { roll -= w; if (roll < 0) { previousAction = a; return play(a); } }
+  }
+
+  // ---------- 매 프레임 ----------
+  function tick(now) {
+    raf = 0;
+    if (!enabled || document.hidden) return;
+    const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+    stT += dt;
+    lift = 0; scaleY = 1;
+    const t = Math.min(1, stT / stDur);
+
+    nextFlake -= dt;
+    if (nextFlake <= 0) {
+      nextFlake = rand(5, 10);
+      const s = info.appearance.outfit;
+      const p = document.createElement('div');
+      p.className = 'tori-fx season ' + s;
+      p.textContent = { spring: '❀', summer: pick(['✦', '💧']), autumn: '🍁', winter: '❄' }[s];
+      p.style.left = (x + rand(0, TW)) + 'px'; p.style.top = (y + TH * 0.1) + 'px';
+      layer.appendChild(p); setTimeout(() => p.remove(), 2500);
+    }
+
+    switch (st) {
+      case 'idle':
+        nextBlink -= dt;
+        setFrame(nextBlink <= 0 ? 'blink' : 'idle');
+        if (nextBlink <= -0.12) nextBlink = rand(2.2, 6);
+        scaleY += 0.014 * Math.sin(now / 520);
+        if (t === 1 && !chatOpen && !thinking) decide();
+        break;
+      case 'turn':
+        setFrame('idle');
+        if (t === 1) { flip = dir < 0; setState('walk', turnSeconds); }
+        break;
+      case 'walk':
+        walkT += dt;
+        setFrame(FRAMES[Math.floor(walkT / 0.14) % 4]);
+        lift = 1.2 * Math.pow(Math.sin(Math.PI * walkT / 0.28), 2);
+        x += dir * speed() * dt;
+        if (x < minX() || x > maxX()) { x = clamp(x, minX(), maxX()); walk(-dir, rand(1, 2.2), false); }
+        else if (stT >= hopAt) { movingJump = true; setState('crouch', 0.12); }
+        else if (t === 1) setState('idle', rand(1, 3));
+        break;
+      case 'crouch': setFrame('crouch'); if (t === 1) setState('jump', 0.52); break;
+      case 'jump':
+        setFrame('jump');
+        lift = 4 * t * (1 - t) * TH * 0.55;
+        scaleY += 0.05 * Math.cos(Math.PI * t);
+        if (movingJump) x = clamp(x + dir * speed() * dt, minX(), maxX());
+        if (t === 1) setState('land', 0.2);
+        break;
+      case 'land':
+        setFrame('crouch');
+        scaleY = 1 - 0.15 * Math.sin(t * Math.PI);
+        if (t === 1) {
+          if (thinking) setState('think');
+          else if (movingJump && !chatOpen) walk(dir, 1.2, false);
+          else setState('idle', 2);
+          movingJump = false;
+          if (landMsg) { say(landMsg); landMsg = null; }
+        }
+        break;
+      case 'dance': {
+        const beat = stT / 0.28;
+        setFrame(['talk', 'happy', 'jump', 'happy'][Math.floor(beat) % 4]);
+        lift = Math.abs(Math.sin(beat * Math.PI)) * TH * 0.15;
+        flip = Math.floor(beat / 2) % 2 === 1;
+        if (t === 1) setState('idle', 2);
+        break;
+      }
+      case 'look': case 'stretch': case 'special': case 'talk': case 'happy':
+        setFrame(st);
+        if (st === 'look' && watching && lastMouse) flip = lastMouse.x < x + TW / 2;
+        else if (st === 'look' && previousAction === 'look') flip = t > 0.5;
+        if (st === 'happy') lift = Math.abs(Math.sin(t * Math.PI * 3)) * TH * 0.1 * (1 - t);
+        if (st === 'stretch') scaleY += 0.035 * Math.sin(Math.PI * t);
+        if (t === 1) setState(thinking ? 'think' : 'idle', 2);
+        break;
+      case 'sit': setFrame('sit'); if (t === 1) { flip = false; setState('idle', 1); } break;
+      case 'focus': setFrame('sit'); break;
+      case 'sleep':
+        flip = false; setFrame('sleep');
+        fxT += dt; if (fxT > 1.6) { fxT = 0; fx('z', 'z'); }
+        if (t === 1) setState('idle', 2);
+        break;
+      case 'held': setFrame('held'); break;
+      case 'think': setFrame(stT % 3 < 1.5 ? 'look' : 'idle'); break;
+      case 'fall':
+        setFrame('held');
+        vy += GRAV * dt; x += vx * dt; y += vy * dt;
+        if (x < minX()) { x = minX(); vx = -vx * 0.5; }
+        if (x > maxX()) { x = maxX(); vx = -vx * 0.5; }
+        if (y < 0) { y = 0; vy = Math.abs(vy) * 0.3; }
+        if (y >= floorY()) {
+          y = floorY();
+          if (vy > 520) { vy = -vy * 0.35; vx *= 0.7; }
+          else { vx = vy = 0; movingJump = false; setState('land', 0.22); }
+        }
+        break;
+    }
+    if (st !== 'held' && st !== 'fall') y = floorY();
+
+    body.style.transform = `translate(${x}px, ${y}px)`;
+    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) / scaleY}, ${scaleY})`;
+    tickTimers();
+    placeBubble();
+    raf = requestAnimationFrame(tick);
+  }
+  function startLoop() { if (!raf && enabled && !document.hidden) { prev = performance.now(); raf = requestAnimationFrame(tick); } }
+  function stopLoop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+
+  function tickTimers() {
+    if (focus) {
+      const left = Math.max(0, focus.end - Date.now());
+      const mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60;
+      timerEl.textContent = (focus.phase === 'focus' ? '집중 ' : '휴식 ') + mm + ':' + pad(ss);
+      timerEl.classList.toggle('hidden', bubble.classList.contains('show'));
+      if (left <= 0) {
+        if (focus.phase === 'focus') {
+          focus = { phase: 'break', end: Date.now() + focus.breakMin * 60000 };
+          setState('happy', 2); fx('♪');
+          say(`집중 끝! 이제 ${Math.round((focus.end - Date.now()) / 60000)}분 쉬어요. 기지개 쭉~`, 8000, { noTalk: true, force: true });
+        } else {
+          focus = null; timerEl.classList.add('hidden');
+          setState('talk', 3); say('쉬는 시간 끝났어요. 다시 해 볼까요?', 8000, { force: true });
+        }
+      }
+    }
+  }
+
+  // ---------- 30초마다: 곧 시작할 일정, 정각 기지개, 날짜 바뀜 ----------
+  let lastBadgeId = '';
+  function slowTick() {
+    if (!enabled) return;
+    loadWeek(false);
+    const nx = nextTimed();
+    const soon = reactOn && nx && nx.startMs - Date.now() <= 10 * 60 * 1000;
+    badge.classList.toggle('hidden', !soon);
+    body.title = soon ? `곧 "${nx.title}" (${nx.startTime})` : '';
+    if (soon && lastBadgeId !== nx.id + nx.startMs && ['idle', 'walk', 'sit'].includes(st) && !chatOpen) {
+      lastBadgeId = nx.id + nx.startMs;
+      setState('look', 2.4); // 말풍선 없이 두리번 (누르면 알려 줌)
+    }
+    const hr = new Date().getHours();
+    if (hr !== lastHour) {
+      lastHour = hr;
+      if (reactOn && hr >= 9 && hr <= 18 && !ongoing() && ['idle', 'walk', 'sit', 'look'].includes(st) && !focus) setState('stretch', 2.2);
+    }
+  }
+
+  // ---------- 마우스 ----------
+  let drag = null, patDist = 0, patLast = 0, lastMouse = null, clickTimer = null;
+  function overTori(cx, cy) {
+    const lx = (cx - x - TW / 2) * scaleY + TW / 2;
+    const ly = TH + (cy - y - TH + lift) / scaleY;
+    if (lx < 0 || ly < 0 || lx >= TW || ly >= TH) return false;
+    let mx = Math.floor(lx / TW * MW); const my = Math.floor(ly / TH * MH);
+    if (flip) mx = MW - 1 - mx;
+    const a = alpha[frame];
+    return !!a && a[my * MW + mx] > 30;
+  }
+  const onHead = (cy) => cy < y - lift + TH * ((topOf[frame] ?? 0.2) + 0.28);
+
+  let prevMouse = null;
+  document.addEventListener('mousemove', (e) => {
+    lastMouse = { x: e.clientX, y: e.clientY };
+    if (!enabled || drag) return;
+    const over = overTori(e.clientX, e.clientY);
+    body.classList.toggle('hot', over);
+    body.classList.toggle('pat', over && onHead(e.clientY));
+    // 쓰다듬기: 머리 위에서 마우스를 문지르면
+    const now = Date.now();
+    if (over && onHead(e.clientY) && st !== 'held' && st !== 'fall' && prevMouse) {
+      if (now - patLast > 600) patDist = 0;
+      patDist += Math.abs(e.clientX - prevMouse.x) + Math.abs(e.clientY - prevMouse.y);
+      patLast = now;
+      if (patDist > 220) { patDist = 0; doPat(); }
+    }
+    prevMouse = over ? { x: e.clientX, y: e.clientY } : null;
+  }, true);
+  document.addEventListener('mouseleave', () => { body.classList.remove('hot', 'pat'); lastMouse = null; });
+
+  function doPat() {
+    lastAct = Date.now();
+    if (st === 'sleep') { setState('idle', 2); say('으음… 깼어요. 헤헤.'); return; }
+    if (st === 'focus') { fx('♥'); return; }
+    saveInfo({ pats: (info.pats || 0) + 1 });
+    if (Math.random() < 0.3 && !thinking) play('jump'); else setState('happy', 1.6);
+    fx('♥'); setTimeout(() => fx('♥'), 250);
+  }
+
+  body.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !overTori(e.clientX, e.clientY)) return;
+    e.preventDefault();
+    body.setPointerCapture(e.pointerId);
+    drag = { sx: e.clientX, sy: e.clientY, x, y, moved: false, samples: [] };
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 5) {
+      drag.moved = true; lastAct = Date.now();
+      hideBubble();
+      if (st === 'sleep') say('으앗, 깼어요!', 1800, { noTalk: true });
+      else if (Math.random() < 0.5) say(pick(['으앗!', '어디 가요?', '높다~!']), 1600, { noTalk: true });
+      setState('held', 9999); body.classList.add('dragging');
+    }
+    if (drag.moved) {
+      x = clamp(drag.x + dx, minX(), maxX()); y = clamp(drag.y + dy, 0, floorY());
+      drag.samples.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+      if (drag.samples.length > 6) drag.samples.shift();
+    }
+  });
+  body.addEventListener('pointerup', (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    body.classList.remove('dragging');
+    try { body.releasePointerCapture(e.pointerId); } catch { /* 무시 */ }
+    if (!d.moved) return handleClick();
+    const s = d.samples;
+    let tvx = 0, tvy = 0;
+    if (s.length >= 2) {
+      const a = s[0], b = s[s.length - 1], ddt = Math.max(16, b.t - a.t) / 1000;
+      tvx = (b.x - a.x) / ddt; tvy = (b.y - a.y) / ddt;
+    }
+    vx = clamp(tvx, -1800, 1800); vy = clamp(tvy, -1800, 1800);
+    landMsg = Math.abs(vx) + Math.abs(vy) > 1200 ? pick(['휴~ 어지러워요.', '우와, 날았어요!', '살살 해 주세요~']) : null;
+    setState('fall', 9999);
+  });
+
+  function handleClick() {
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => {
+      lastAct = Date.now();
+      if (st === 'sleep') { setState('idle', 2); say('으음… 깼어요. 부르셨어요?'); return; }
+      if (st === 'focus') { say('집중 중이에요. 같이 힘내요!', 2500, { noTalk: true }); return; }
+      if (thinking || st === 'fall') return;
+      // 곧 시작할 일정 → 끝났는데 체크 안 한 일정 → 오늘 브리핑(하루 처음) → 인사
+      const nx = nextTimed();
+      const late = overdue();
+      if (reactOn && nx && nx.startMs - Date.now() <= 10 * 60 * 1000) {
+        setState('look', 2); say(`곧 "${nx.title}" 시작해요! (${nx.startTime}, ${Math.max(1, Math.round((nx.startMs - Date.now()) / 60000))}분 뒤)`, 6000, { noTalk: true });
+      } else if (reactOn && late.length && Math.random() < 0.6) {
+        setState('look', 2);
+        say(`"${late[0].title}" 끝났어요? 다 했으면 일정을 오른쪽 클릭해서 완료로 체크해요!`, 6000, { noTalk: true });
+      } else if (info.briefed !== todayYmd() && todayEvents()) {
+        saveInfo({ briefed: todayYmd() });
+        setState('talk', 3); say(briefing(), 9000, { noTalk: true });
+      } else {
+        if (Math.random() < 0.5) play('jump'); else setState('happy', 1.4);
+        say(pick(CLICK_LINES), 2600, { noTalk: true });
+      }
+    }, 250);
+  }
+  body.addEventListener('dblclick', (e) => { e.preventDefault(); clearTimeout(clickTimer); openChat(); });
+  body.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); toriMenu(e.clientX, e.clientY); });
+  bubble.addEventListener('click', () => openChat());
+  bubble.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); hideBubble(); });
+
+  // ---------- 오른쪽 클릭 메뉴 (app.js 의 showMenu 재사용) ----------
+  function toriMenu(mx, my) {
+    const nx = nextTimed();
+    const gap = nx ? Math.floor((nx.startMs - Date.now()) / 60000) : null;
+    const gapText = gap >= 60 ? `${Math.floor(gap / 60)}시간 ${gap % 60}분` : `${gap}분`;
+    const focusHint = gap != null && gap > 5 ? ` (다음 일정까지 ${gapText})` : '';
+    showMenu(mx, my, [
+      { label: '💬 토리와 이야기하기', fn: openChat },
+      { label: '📋 오늘 일정 알려줘', fn: async () => { await loadWeek(true); setState('talk', 3); say(briefing(), 9000, { noTalk: true }); } },
+      '-',
+      focus
+        ? { label: '⏹ 집중 타이머 멈추기', fn: () => { focus = null; timerEl.classList.add('hidden'); setState('idle', 2); say('타이머를 멈췄어요.', 2500); } }
+        : { label: '⏱ 집중 타이머…' + focusHint, fn: () => focusMenu(mx, my, gap) },
+      { label: '🎈 토리에게 부탁하기…', fn: () => askMenu(mx, my) },
+      { label: `👗 옷 갈아입기… (지금: ${SEASON_KO[info.appearance.outfit]})`, fn: () => outfitMenu(mx, my) },
+      { label: '↔ 토리 크기…', fn: () => sizeMenu(mx, my) },
+      '-',
+      { label: '클로드 로그인 (대화가 안 될 때)', fn: () => call(C.toriLogin).catch((e) => toast(e.message, true)) },
+      { label: '토리 숨기기', fn: () => setPref('toriOn', false).then(() => toast('토리를 숨겼어요. ⚙ 설정이나 트레이 메뉴에서 다시 켤 수 있어요.')) },
+    ]);
+  }
+  function focusMenu(mx, my, gap) {
+    const opts = [[25, 5], [50, 10], [15, 3]];
+    const items = opts.map(([m, b]) => ({
+      label: `${m}분 집중 + ${b}분 휴식` + (gap != null && gap < m + 2 ? ' (다음 일정과 겹쳐요)' : ''),
+      fn: () => startFocus(m, b),
+    }));
+    if (gap != null && gap > 8 && gap < 60) items.unshift({ label: `다음 일정 전까지 ${gap - 3}분 집중`, fn: () => startFocus(gap - 3, 0) });
+    showMenu(mx, my, items);
+  }
+  function startFocus(min, breakMin) {
+    focus = { phase: 'focus', end: Date.now() + min * 60000, breakMin };
+    timerEl.classList.remove('hidden');
+    setState('focus', 9999);
+    say(`${min}분 동안 집중해요. 토리도 조용히 있을게요.`, 3500, { noTalk: true, force: true });
+  }
+  function askMenu(mx, my) {
+    showMenu(mx, my, [
+      { label: '💃 춤추기', fn: () => play('dance') },
+      { label: '⤴ 점프', fn: () => play('jump') },
+      { label: '✨ 계절 놀이', fn: () => play('special') },
+      { label: '🚶 산책', fn: () => play('walk') },
+      { label: '🪑 앉기', fn: () => setState('sit', rand(20, 40)) },
+      { label: '💤 낮잠', fn: () => setState('sleep', rand(90, 180)) },
+    ]);
+  }
+  function outfitMenu(mx, my) {
+    const cur = info.appearance.choice;
+    showMenu(mx, my, ['auto', 'spring', 'summer', 'autumn', 'winter'].map((k) => ({
+      label: (cur === k ? '✓ ' : '　') + (k === 'auto' ? '자동 (계절에 맞게)' : SEASON_KO[k]),
+      fn: async () => { await saveInfo({ outfit: k }); await applyAppearance(); play('special'); },
+    })));
+  }
+  function sizeMenu(mx, my) {
+    const cur = info.size;
+    showMenu(mx, my, [['s', '작게'], ['m', '보통'], ['l', '크게']].map(([k, label]) => ({
+      label: (cur === k ? '✓ ' : '　') + label,
+      fn: async () => { await saveInfo({ size: k }); applySize(); x = clamp(x, minX(), maxX()); y = floorY(); relayout(); },
+    })));
+  }
+
+  // ---------- 대화 패널 ----------
+  const chat = document.getElementById('toriChat');
+  const log = document.getElementById('toriChatLog');
+  const text = document.getElementById('toriChatText');
+  const sendBtn = document.getElementById('toriChatSend');
+  function renderLog(h) {
+    log.replaceChildren();
+    if (!h.messages.length) {
+      const m = document.createElement('div'); m.className = 'tori-msg tori';
+      m.textContent = '안녕하세요, 토리예요! 무엇이든 말 걸어 주세요.';
+      log.append(m);
+    }
+    for (const msg of h.messages) {
+      const m = document.createElement('div');
+      m.className = 'tori-msg ' + msg.role;
+      m.textContent = msg.text; // 답장은 글자로만 표시 (HTML 로 해석하지 않음)
+      log.append(m);
+    }
+    if (h.thinking) {
+      const m = document.createElement('div'); m.className = 'tori-msg thinking'; m.textContent = '토리가 생각하는 중…';
+      log.append(m);
+    }
+    sendBtn.disabled = !!h.thinking;
+    log.scrollTop = log.scrollHeight;
+  }
+  function updateShareNote() {
+    document.getElementById('toriShareNote').textContent = shareOn
+      ? '설정에 따라 이번 주 일정 제목·시각을 함께 보냅니다.'
+      : '일정 내용은 보내지 않아요. (⚙ 설정에서 바꿀 수 있어요)';
+  }
+  async function openChat() {
+    if (!enabled) return;
+    hideBubble();
+    chat.classList.remove('hidden');
+    chatOpen = true;
+    updateShareNote();
+    renderLog(await call(C.toriHistory).catch(() => ({ messages: [], thinking })));
+    text.focus();
+    if (!thinking && !drag && st !== 'fall') setState('talk', 1.5);
+  }
+  function closeChat() { chat.classList.add('hidden'); chatOpen = false; }
+  async function submit() {
+    const v = text.value.trim();
+    if (!v || thinking) return;
+    text.value = '';
+    thinking = true;
+    setState('think');
+    if (shareOn) await loadWeek(false);
+    const h = await call(C.toriHistory).catch(() => ({ messages: [] }));
+    renderLog({ messages: [...h.messages, { role: 'user', text: v }], thinking: true });
+    const r = await call(C.toriSend, v, scheduleText()).catch((e) => ({ reply: e.message, failed: true }));
+    thinking = false;
+    if (r.cancelled || r.busy) return;
+    await refreshInfo();
+    if (chatOpen) {
+      renderLog(await call(C.toriHistory).catch(() => ({ messages: [] })));
+      fx(r.failed ? '?' : '♪');
+    } else if (r.reply) {
+      const chars = Array.from(r.reply.replace(/\s+/g, ' '));
+      say(chars.slice(0, 70).join('') + (chars.length > 70 ? '…' : ''), 0, { reply: true, noTalk: true });
+    }
+    if (st !== 'fall' && !drag) setState('talk', 1.8);
+  }
+  document.getElementById('toriChatForm').addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeChat(); }
+  });
+  document.getElementById('toriChatClose').onclick = closeChat;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && chatOpen && !document.querySelector('dialog[open]')) { e.preventDefault(); e.stopImmediatePropagation(); closeChat(); }
+  }, true);
+  document.getElementById('toriChatReset').onclick = async () => {
+    if (!confirm('토리와 나눈 대화 기록을 지우고 새로 시작할까요?')) return;
+    thinking = false;
+    renderLog(await call(C.toriReset).catch(() => ({ messages: [] })));
+  };
+
+  // ---------- 캘린더 반응 ----------
+  let celebratedDay = '', selT = null;
+  window.addEventListener('calwidget', (e) => {
+    const d = e.detail || {};
+    if (d.type === 'prefs') return applyPrefs();
+    if (!enabled) return;
+    if (['completed', 'added', 'edited', 'deleted', 'moved', 'copied'].includes(d.type)) week.at = 0; // 다음에 다시 받기
+    if (d.type === 'loaded') { loadWeek(false); return; }
+    if (!reactOn) return;
+    lastAct = Date.now();
+    if (st === 'held' || st === 'fall') return;
+    if (st === 'sleep') setState('idle', 0.5);
+    switch (d.type) {
+      case 'completed':
+        if (d.completed) {
+          saveInfo({ acornsAdd: 1 });
+          play('jump'); fx('🌰', 'acorn'); setTimeout(() => fx('♥'), 300);
+          loadWeek(true).then(() => {
+            const list = todayEvents() || [];
+            const mine = list.filter(editable);
+            if (mine.length && mine.every((v) => v.completed) && celebratedDay !== todayYmd()) {
+              celebratedDay = todayYmd();
+              setTimeout(() => { setState('dance', 3.36); say('오늘 할 일을 전부 끝냈어요! 도토리 바구니가 가득해요!', 6000, { noTalk: true }); }, 900);
+            } else say(pick(['도토리 하나 모았어요!', '잘했어요! 하나 끝!', '체크 완료! 헤헤.']), 2600, { noTalk: true });
+          });
+        } else {
+          saveInfo({ acornsAdd: -1 });
+          setState('crouch', 0.5); say('앗, 다시 할 일로 돌렸어요.', 2400, { noTalk: true });
+        }
+        break;
+      case 'added':
+        setState('happy', 1.6); fx('✎'); say(pick(['기억해 뒀어요!', '새 일정 꼭 기억할게요.', '달력에 콕 적었어요!']), 2400, { noTalk: true });
+        break;
+      case 'edited': setState('happy', 1.2); break;
+      case 'deleted': setState('look', 1.6); say('안녕, 일정아~', 2000, { noTalk: true }); break;
+      case 'moved': movingJump = true; dir = flip ? -1 : 1; setState('crouch', 0.12); landMsg = '옮겼어요!'; break;
+      case 'copied': setState('happy', 1.4); fx('🌰'); setTimeout(() => fx('🌰'), 200); say('똑같은 일정 하나 더!', 2200, { noTalk: true }); break;
+      case 'dragstart': watching = true; hideBubble(); setState('look', 9999); break;
+      case 'dragend': watching = false; if (st === 'look') setState('idle', 1); break;
+      case 'search':
+        watching = !!d.open;
+        if (d.open) { setState('look', 9999); say('토리도 같이 찾아볼게요!', 2000, { noTalk: true }); } else if (st === 'look') setState('idle', 1);
+        break;
+      case 'searched':
+        if (d.count) { play('jump'); landMsg = `찾았어요! ${d.count}개예요.`; } else { setState('crouch', 1.2); say('음… 못 찾았어요.', 2200, { noTalk: true }); }
+        if (watching) setTimeout(() => { if (watching && st !== 'fall') setState('look', 9999); }, 1800);
+        break;
+      case 'select':
+        // 날짜를 훑을 때마다 바뀌면 산만하니 0.8초 머물렀을 때만, 말풍선 없이 자세만
+        clearTimeout(selT);
+        selT = setTimeout(() => {
+          if (!['idle', 'walk', 'sit', 'look'].includes(st) || watching || state.sel === todayYmd()) return;
+          const list = typeof eventsOn === 'function' ? eventsOn(state.sel) : [];
+          if (!list.length) setState('sit', rand(3, 6));
+          else if (list.every((v) => v.completed)) setState('happy', 1.4);
+          else if (list.length >= 4) setState('stretch', 2);
+        }, 800);
+        break;
+    }
+  });
+
+  // 창을 다시 눌렀을 때: 오늘 처음이면 브리핑 (바탕화면 고정 중엔 저절로 띄우지 않고 사용자가 볼 때만)
+  C.onFocus(async () => {
+    if (!enabled || !reactOn || info.briefed === todayYmd() || !state.status?.connected) return;
+    await loadWeek(false);
+    if (!todayEvents() || chatOpen || st === 'held' || st === 'fall') return;
+    saveInfo({ briefed: todayYmd() });
+    const hol = todayHoliday();
+    if (hol) { play('special'); setTimeout(() => say(briefing(), 9000, { noTalk: true, force: true }), 300); }
+    else { setState('talk', 3); const h = new Date().getHours();
+      say((h >= 5 && h < 11 ? '좋은 아침이에요! ' : '') + briefing(), 9000, { noTalk: true }); }
+  });
+
+  // ---------- 켜기/끄기 ----------
+  async function setPref(key, on) {
+    state.prefs = await call(C.toriSetPref, key, on);
+    if (typeof refreshSettings === 'function') refreshSettings();
+    else applyPrefs();
+  }
+  ['optToriOn:toriOn', 'optToriReact:toriReact', 'optToriShare:toriShare'].forEach((pair) => {
+    const [id, key] = pair.split(':');
+    document.getElementById(id).addEventListener('change', (e) => setPref(key, e.target.checked).catch((err) => toast(err.message, true)));
+  });
+  function relayout() {
+    // 길이 생기거나 사라지면 달력 칸 크기가 바뀌므로 다시 그림
+    if (typeof render === 'function') requestAnimationFrame(() => render());
+  }
+  let started = false;
+  async function applyPrefs() {
+    const p = state.prefs || {};
+    const want = p.toriOn !== false;
+    reactOn = p.toriReact !== false;
+    shareOn = p.toriShare === true;
+    if (!reactOn) badge.classList.add('hidden');
+    updateShareNote();
+    if (want === enabled) return;
+    enabled = want;
+    document.body.classList.toggle('tori-on', enabled);
+    lane.classList.toggle('hidden', !enabled);
+    layer.classList.toggle('hidden', !enabled);
+    if (!enabled) { stopLoop(); hideBubble(); closeChat(); relayout(); return; }
+    if (!started) {
+      started = true;
+      await refreshInfo();
+      applySize();
+      await applyAppearance();
+      x = rand(W() * 0.15, W() * 0.6); y = -TH; vx = 0; vy = 0;
+      landMsg = info.days <= 1 ? '안녕하세요! 이제 달력에서 같이 지내요.' : null;
+      setState('fall', 9999);
+    } else { y = -TH; vx = vy = 0; landMsg = '토리 왔어요!'; setState('fall', 9999); }
+    relayout();
+    loadWeek(true);
+    startLoop();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopLoop(); else startLoop(); });
+  window.addEventListener('resize', () => { x = clamp(x, minX(), maxX()); if (st !== 'fall' && st !== 'held') y = floorY(); });
+  setInterval(slowTick, 30 * 1000);
+  setInterval(async () => { // 하루가 바뀌면 옷(계절)·함께한 날 다시 읽기
+    if (!enabled) return;
+    const before = info.appearance.outfit;
+    await refreshInfo();
+    if (info.appearance.outfit !== before) applyAppearance();
+  }, 10 * 60 * 1000);
+})();

@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: decor:">
   <title>캘린더 위젯</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tori/tori.css">
 </head>
 <body>
   <!-- 꾸미기: 배경 이미지와 '글자 뒤' 스티커 -->
@@ -61,6 +62,8 @@
   </form>
   <aside id="agendaPanel" class="daypanel hidden" aria-label="선택한 날의 일정"></aside>
   </div>
+  <!-- 토리가 걸어 다니는 길 (토리를 끄면 사라짐) -->
+  <div id="toriLane" class="tori-lane hidden" aria-hidden="true"><span id="toriAcorns" class="tori-acorns"></span></div>
   <div id="agendaControls" class="agenda-controls hidden">
     <label>일정 목록 위치 <select id="agendaPosition"><option value="bottom">빠른 추가 아래</option><option value="side">오른쪽</option></select></label>
     <label>목록 크기 <input id="agendaSize" type="range" min="20" max="40" step="1"><output id="agendaPercent" for="agendaSize"></output></label>
@@ -140,6 +143,28 @@
       </div>
       <small>jpg · png · gif · webp (움직이는 GIF·WebP 캐릭터도 움직임). 탐색기에서 위젯으로 <b>끌어다 놓거나</b>, 복사한 이미지를 <b>Ctrl+V</b> 로 붙여도 됩니다.</small>
     </div>
+  </div>
+
+  <!-- 토리: 그림 층(클릭은 토리 몸 위에서만 받음), 말풍선, 대화 패널 -->
+  <div id="toriLayer" class="tori-layer hidden">
+    <div id="toriBody" class="tori-body">
+      <img id="toriImg" alt="" draggable="false">
+      <span id="toriBadge" class="tori-badge hidden" aria-hidden="true">⏰</span>
+    </div>
+    <div id="toriBubble" class="tori-bubble" role="status" aria-live="polite"><div id="toriBubbleText"></div></div>
+    <div id="toriTimer" class="tori-timer hidden"></div>
+  </div>
+  <div id="toriChat" class="panel tori-chat hidden" aria-label="토리와 대화">
+    <div class="panel-head"><b>토리와 대화</b><span class="spacer"></span>
+      <button type="button" id="toriChatReset" class="ghost small" title="대화 기록을 지우고 새로 시작">새 대화</button>
+      <button type="button" id="toriChatClose" class="ghost small" title="닫기 (Esc)">✕</button>
+    </div>
+    <div id="toriChatLog" class="tori-log"></div>
+    <p id="toriShareNote" class="note"></p>
+    <form id="toriChatForm" class="tori-chat-form" autocomplete="off">
+      <textarea id="toriChatText" rows="2" maxlength="2000" placeholder="토리에게 말 걸기 (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+      <button type="submit" id="toriChatSend">보내기</button>
+    </form>
   </div>
 
   <!-- 일정 오른쪽 클릭 메뉴 -->
@@ -231,11 +256,19 @@
         <label class="check"><input type="checkbox" id="optOnTop"> 항상 다른 창 위에 표시</label>
         <p class="note">둘 중 하나만 켤 수 있습니다. 고정 중에는 작업표시줄 대신 오른쪽 아래 알림 영역(트레이)의 위젯 아이콘으로 불러오거나 종료합니다. 투명도와 꾸미기는 위쪽 🎨 버튼에 있습니다.</p>
       </section>
+      <section class="box">
+        <div class="box-title">토리 (도토리 요정)</div>
+        <label class="check"><input type="checkbox" id="optToriOn"> 토리 보이기</label>
+        <label class="check"><input type="checkbox" id="optToriReact"> 일정에 따라 토리가 반응하기 (완료 축하, 곧 시작할 일정 표시 등)</label>
+        <label class="check"><input type="checkbox" id="optToriShare"> 토리와 대화할 때 일정 제목 알려주기</label>
+        <p class="note">토리와 대화하면 이 PC의 클로드 코드를 통해 클로드에게 보냅니다. 위 칸을 켰을 때만 오늘부터 1주일 일정의 제목과 시각을 함께 보냅니다(메모·장소는 보내지 않음). 토리를 두 번 누르면 대화, 오른쪽 클릭하면 메뉴가 열립니다.</p>
+      </section>
       <div class="dlg-buttons"><span id="appVersion" class="note"></span><span class="spacer"></span><button>닫기</button></div>
     </form>
   </dialog>
 
   <script src="app.js"></script>
   <script src="decor-ui.js"></script>
+  <script src="tori/tori.js"></script>
 </body>
 </html>

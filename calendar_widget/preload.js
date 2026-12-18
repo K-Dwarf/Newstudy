@@ -50,6 +50,14 @@ contextBridge.exposeInMainWorld('cal', {
       return '';
     }
   },
+  // 토리 (캘린더 안 도토리 요정)
+  toriSetPref: call('tori:setPref'),
+  toriInfo: call('tori:info'),
+  toriUpdate: call('tori:update'),
+  toriHistory: call('tori:history'),
+  toriSend: call('tori:send'),
+  toriReset: call('tori:reset'),
+  toriLogin: call('tori:login'),
   onFocus: (fn) => ipcRenderer.on('win:focus', () => fn()),
   onPrefs: (fn) => ipcRenderer.on('prefs:changed', (_e, p) => fn(p)),
 });

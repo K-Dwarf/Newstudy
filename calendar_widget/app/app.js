@@ -66,6 +66,11 @@ function toast(msg, isError, action) {
   toastTimer = setTimeout(() => t.classList.add('hidden'), action ? 7000 : isError ? 5000 : 2200);
 }
 
+// 토리(app/tori/tori.js)에게 달력에서 일어난 일을 알림. 토리가 꺼져 있으면 아무 일도 안 함
+function calHook(type, detail = {}) {
+  window.dispatchEvent(new CustomEvent('calwidget', { detail: { type, ...detail } }));
+}
+
 async function call(fn, ...args) {
   const r = await fn(...args);
   if (!r.ok) {
@@ -196,6 +201,7 @@ async function load() {
     state.offlineWarned = false;
     state.syncError = null;
     render();
+    calHook('loaded');
   } catch (e) {
     if (my !== state.loading) return;
     if (e.code === 'NEEDS_LOGIN') {
@@ -257,6 +263,7 @@ function setSel(day) {
   updateQuickDate();
   if (before !== after) load();
   else render();
+  calHook('select', { day });
 }
 
 // ---------- 그리기 ----------
@@ -1001,6 +1008,7 @@ $('#quickForm').addEventListener('submit', async (e) => {
     await call(cal.create, data);
     input.value = '';
     toast(`추가됨: ${koDate(data.startDate)} ${data.allDay ? '종일' : data.startTime} ${data.title}`);
+    calHook('added', { day: data.startDate });
     load();
   } catch (err) {
     toast(err.message, true);
@@ -1146,6 +1154,7 @@ form.addEventListener('submit', async (e) => {
     else await call(cal.create, data);
     dlg.close();
     toast(editing ? '수정했습니다.' : '추가했습니다.');
+    calHook(editing ? 'edited' : 'added', { day: data.startDate });
     if (data.startDate !== state.sel && !editing) {
       state.sel = data.startDate;
       state.monthAnchor = null;
@@ -1166,6 +1175,7 @@ $('#btnDelete').onclick = async () => {
     await call(cal.remove, editing.id, editing.calendarId || 'primary');
     dlg.close();
     toast('삭제했습니다.');
+    calHook('deleted');
     load();
     if (state.search.open && state.search.results) runSearch();
   } catch (err) {
@@ -1237,6 +1247,11 @@ function refreshSettings() {
     $('#optPinDesktop').parentElement.title = state.prefs.pinSupported ? '' : '윈도우에서만 쓸 수 있습니다.';
     $('#optHolidays').checked = state.prefs.showHolidays;
     $('#optSelFocus').checked = !!state.prefs.selFocus;
+    $('#optToriOn').checked = state.prefs.toriOn !== false;
+    $('#optToriReact').checked = state.prefs.toriReact !== false;
+    $('#optToriShare').checked = !!state.prefs.toriShare;
+    $('#optToriReact').disabled = $('#optToriShare').disabled = state.prefs.toriOn === false;
+    calHook('prefs');
     const us = String(state.prefs.uiScale ?? 'auto');
     $('#optUiScale').value = [...$('#optUiScale').options].some((o) => o.value === us) ? us : '';
     applyLookPrefs();
@@ -1395,6 +1410,7 @@ async function toggleCompleted(ev) {
     render();
     refreshAfterEdit();
     toast(saved.completed ? '완료로 표시했습니다.' : '완료 표시를 해제했습니다.');
+    calHook('completed', { ev, completed: saved.completed });
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -1410,6 +1426,7 @@ async function moveTo(ev, day) {
   const calId = ev.calendarId || 'primary';
   try {
     await call(cal.move, ev.id, calId, datesOn(ev, day));
+    calHook('moved', { ev, day });
     refreshAfterEdit();
     toast(`"${ev.title}" → ${koDate(day)}${ev.recurring ? ' (반복 일정은 이 날짜 것만)' : ''}`, false, {
       label: '되돌리기',
@@ -1432,6 +1449,7 @@ async function copyTo(ev, day) {
   if (!state.status?.connected) return toast('먼저 구글 캘린더를 연결해 주세요.', true);
   try {
     const made = await call(cal.copy, ev.id, ev.calendarId || 'primary', datesOn(ev, day));
+    calHook('copied', { ev, day });
     refreshAfterEdit();
     toast(`"${ev.title}" 복사 → ${koDate(day)}`, false, {
       label: '되돌리기',
@@ -1456,6 +1474,7 @@ const DRAG_TYPE = 'application/x-calendar-widget-event'; // 이 위젯에서 시
 let grabOffset = 0; // 여러 날 일정의 가운데를 잡았을 때, 잡은 날짜가 시작일에서 며칠 뒤인지
 let renderPending = false; // 끄는 중에 다시 그리기가 오면 끝난 뒤로 미룸
 function endEvDrag() {
+  if (dragEv) calHook('dragend');
   dragEv = null;
   document.body.classList.remove('ev-dragging');
   document.querySelectorAll('.drop-on').forEach((n) => n.classList.remove('drop-on'));
@@ -1474,6 +1493,7 @@ document.addEventListener('dragstart', (e) => {
   e.dataTransfer.setData(DRAG_TYPE, '1');
   // 끌기가 시작된 뒤에 표시 (dragstart 안에서 바로 바꾸면 끌기가 취소될 수 있음)
   setTimeout(() => { if (dragEv) document.body.classList.add('ev-dragging'); }, 0);
+  calHook('dragstart', { ev });
 });
 // 원본 요소가 이미 지워졌어도 끝을 잡도록 캡처 단계에서 받음
 window.addEventListener('dragend', endEvDrag, true);
@@ -1658,6 +1678,7 @@ function openSearch() {
   $('#btnSearch').classList.add('on');
   $('#searchText').focus();
   $('#searchText').select();
+  calHook('search', { open: true });
 }
 function closeSearch() {
   clearTimeout(searchT);
@@ -1667,6 +1688,7 @@ function closeSearch() {
   $('#btnSearch').classList.remove('on');
   $('#searchState').textContent = '';
   render();
+  calHook('search', { open: false });
 }
 async function runSearch() {
   const text = $('#searchText').value.trim();
@@ -1687,6 +1709,7 @@ async function runSearch() {
     state.search.results = res;
     $('#searchState').textContent = `${res.length}개`;
     render();
+    calHook('searched', { count: res.length });
   } catch (e) {
     if (my !== state.search.seq) return;
     // 실패하면 예전 검색어의 결과를 남기지 않음
