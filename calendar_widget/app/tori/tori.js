@@ -38,6 +38,9 @@
   let watching = false; // 일정을 끄는 중 / 검색 중
   let lastHour = new Date().getHours();
   let raf = 0, prev = 0, nextFlake = 5;
+  let sz = 1; // 그림 배율 (막대 위에서는 작게)
+  let ride = null; // 막대 타기 중: { ev, key, phase, t, dur, from, to, sit, said }
+  const RIDE_SZ = 0.52;
 
   // ---------- 그림 ----------
   let alpha = {}, topOf = {}, outfitPath = '', requested = '';
@@ -115,8 +118,10 @@
     placeBubble();
   }
   function hideBubble() { clearTimeout(bubbleTimer); pinnedReply = false; bubble.classList.remove('show'); }
+  // 머리 꼭대기 y (그림 배율·점프 높이 반영)
+  const headTop = () => y + TH - lift - TH * (1 - (topOf[frame] ?? 0.2)) * sz;
   function placeBubble() {
-    const headY = y - lift + TH * (topOf[frame] ?? 0.2);
+    const headY = headTop();
     const cx = x + TW / 2;
     if (bubble.classList.contains('show')) {
       const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
@@ -135,7 +140,7 @@
     e.className = 'tori-fx' + (cls ? ' ' + cls : '');
     e.textContent = ch;
     e.style.left = (x + TW / 2 + rand(-TW * 0.22, TW * 0.12)) + 'px';
-    e.style.top = (y - lift + TH * (topOf[frame] ?? 0.2) - 8 + rand(-5, 8)) + 'px';
+    e.style.top = (headTop() - 8 + rand(-5, 8)) + 'px';
     layer.appendChild(e);
     setTimeout(() => e.remove(), 2600);
   }
@@ -236,6 +241,7 @@
       if (Math.abs(dx) > TW) walk(Math.sign(dx), Math.min(4, (Math.abs(dx) - TW * 0.6) / speed()), false);
       else { flip = dx < 0; setState('look', 2); }
     } else if (action === 'jump') { movingJump = false; setState('crouch', 0.16); }
+    else if (action === 'ride') { if (!startRide()) play('walk'); }
     else if (action === 'special') { setState('special', 3.4); say(SPECIAL[info.appearance.outfit], 3200, { noTalk: true }); }
     else if (action === 'talk') {
       if (Date.now() - lastMumble < 15 * 60 * 1000) return play('sit');
@@ -253,10 +259,128 @@
     const weights = {
       walk: 22, skip: 8, jump: 6, dance: 4, stretch: 8, look: busySoon ? 20 : 8, special: 5, follow: 5,
       sit: ongoing() ? 26 : 14, idle: 10, talk: 3, sleep: Date.now() - lastAct > 5 * 60 * 1000 ? 18 : 2,
+      ride: barsNow().length ? 9 : 0,
     };
+    if (!weights.ride) delete weights.ride;
     delete weights[previousAction];
     let roll = Math.random() * Object.values(weights).reduce((a, b) => a + b, 0);
     for (const [a, w] of Object.entries(weights)) { roll -= w; if (roll < 0) { previousAction = a; return play(a); } }
+  }
+
+  // ---------- 여러 날 일정 막대 타기 ----------
+  // 월 달력의 막대(.bar) 위로 폴짝 올라가 작아진 채 걸어 다님. 진행 중인 일정이면 오늘 칸 위에 앉음.
+  // 마우스가 가까이 오거나 달력을 다시 그리면 바로 내려옴 (달력 사용을 가리지 않게)
+  const evKey = (ev) => (ev.calendarId || 'primary') + '|' + ev.id + '|' + ev.startMs;
+  function barsNow() {
+    if (state.view !== 'month' || state.rangeZoom || state.search.open || typeof evOf === 'undefined') return [];
+    const out = [];
+    document.querySelectorAll('#view .bars .bar').forEach((b) => {
+      const ev = evOf.get(b);
+      if (!ev) return;
+      const r = b.getBoundingClientRect();
+      if (r.width < TW * RIDE_SZ * 0.9 || r.top < TH * RIDE_SZ + 4 || r.bottom > H() - LANE) return;
+      out.push({ b, ev, r });
+    });
+    return out;
+  }
+  function findBar(key) {
+    return barsNow().find((v) => evKey(v.ev) + '|' + Math.round(v.r.top) === key) ||
+      barsNow().find((v) => evKey(v.ev) === key.split('|').slice(0, 3).join('|')) || null;
+  }
+  function todayXOn(r) { // 오늘 칸이 이 막대 줄에 있으면 그 칸 가운데 x
+    const c = document.querySelector(`#view .cell[data-day="${todayYmd()}"]`);
+    if (!c) return null;
+    const cr = c.getBoundingClientRect();
+    const cx = (cr.left + cr.right) / 2;
+    return r.top >= cr.top && r.top <= cr.bottom && cx > r.left && cx < r.right ? cx : null;
+  }
+  const rideX = (cx) => cx - TW / 2; // 토리 가운데를 cx 에 두는 x
+  const rideY = (r) => r.top - TH + 1; // 발이 막대 윗변에 닿는 y
+  function canRide() {
+    return enabled && !watching && !chatOpen && !thinking && !focus && !drag &&
+      !document.querySelector('dialog[open]') && document.getElementById('decorPanel').classList.contains('hidden');
+  }
+  function startRide() {
+    const list = barsNow();
+    if (!list.length || !canRide()) return false;
+    // 진행 중(오늘 칸이 이 줄에 있는) 일정 막대를 먼저 고름
+    const now = list.filter((v) => todayXOn(v.r) != null);
+    const pickV = now.length && Math.random() < 0.7 ? pick(now) : pick(list);
+    const r = pickV.r;
+    const edge = Math.abs(r.left - (x + TW / 2)) < Math.abs(r.right - (x + TW / 2)) ? 'L' : 'R';
+    const sx = edge === 'L' ? r.left + TW * RIDE_SZ * 0.4 : r.right - TW * RIDE_SZ * 0.4;
+    const tx = todayXOn(r) ?? (edge === 'L' ? r.right - TW * RIDE_SZ * 0.4 : r.left + TW * RIDE_SZ * 0.4);
+    ride = {
+      ev: pickV.ev, key: evKey(pickV.ev) + '|' + Math.round(r.top), phase: 'up', t: 0, dur: 0.7,
+      from: { x, y }, to: { x: rideX(sx), y: rideY(r) }, targetCx: tx, sit: rand(5, 10), said: false,
+      ongoing: todayXOn(r) != null,
+    };
+    dir = sx < x + TW / 2 ? -1 : 1; flip = dir < 0;
+    hideBubble();
+    setState('ride', 9999);
+    return true;
+  }
+  function endRide(quiet) {
+    if (!ride) return;
+    if (ride.phase === 'down') return;
+    ride.phase = 'down'; ride.t = 0; ride.dur = 0.6;
+    ride.from = { x, y };
+    ride.to = { x: clamp(x, minX(), maxX()), y: floorY() };
+    if (!quiet && Math.random() < 0.3) landMsg = pick(['영차, 내려왔어요!', '막대 산책 끝!']);
+  }
+  function tickRide(dt) {
+    const rd = ride;
+    rd.t += dt;
+    const k = Math.min(1, rd.t / rd.dur);
+    if (rd.phase === 'up' || rd.phase === 'down') {
+      // 포물선 점프로 오르내리기 (도착점이 다시 그려져 움직였으면 따라감)
+      if (rd.phase === 'up') {
+        const v = findBar(rd.key);
+        if (!v) { rd.phase = 'down'; rd.t = 0; rd.dur = 0.5; rd.from = { x, y }; rd.to = { x: clamp(x, minX(), maxX()), y: floorY() }; return; }
+        rd.to.y = rideY(v.r);
+      }
+      setFrame(k < 0.15 ? 'crouch' : 'jump');
+      x = rd.from.x + (rd.to.x - rd.from.x) * k;
+      const peak = Math.min(rd.from.y, rd.to.y) - TH * 0.35;
+      y = (1 - k) * (1 - k) * rd.from.y + 2 * (1 - k) * k * peak + k * k * rd.to.y;
+      sz = rd.phase === 'up' ? 1 + (RIDE_SZ - 1) * k : RIDE_SZ + (1 - RIDE_SZ) * k;
+      if (k === 1) {
+        if (rd.phase === 'up') { rd.phase = 'walk'; rd.t = 0; }
+        else { ride = null; sz = 1; y = floorY(); setState('land', 0.2); }
+      }
+      return;
+    }
+    // 막대 위: 막대가 사라졌거나 마우스가 가까이 오면 내려옴
+    const v = findBar(rd.key);
+    if (!v || !canRide()) return endRide(true);
+    if (lastMouse) {
+      const cx = x + TW / 2, top = headTop();
+      const near = lastMouse.x > cx - TW * 0.5 && lastMouse.x < cx + TW * 0.5 && lastMouse.y > top - 30 && lastMouse.y < y + TH + 12;
+      if (near && !body.classList.contains('hot')) return endRide(true);
+    }
+    y = rideY(v.r);
+    const minCx = v.r.left + TW * RIDE_SZ * 0.35, maxCx = v.r.right - TW * RIDE_SZ * 0.35;
+    const target = clamp(rd.targetCx, minCx, maxCx);
+    const cx = x + TW / 2;
+    if (rd.phase === 'walk') {
+      if (Math.abs(target - cx) < 3) {
+        rd.phase = 'sit'; rd.t = 0;
+        if (!rd.said && Math.random() < 0.45) {
+          rd.said = true;
+          const title = Array.from(rd.ev.title || '').slice(0, 14).join('') + ((rd.ev.title || '').length > 14 ? '…' : '');
+          say(rd.ongoing ? `"${title}" 진행 중이에요!` : rd.ev.completed ? `"${title}" 다 끝났네요.` : `"${title}" 위를 걸었어요.`, 2600, { noTalk: true });
+        }
+        return;
+      }
+      dir = Math.sign(target - cx); flip = dir < 0;
+      walkT += dt;
+      setFrame(FRAMES[Math.floor(walkT / 0.16) % 4]);
+      lift = 1 * Math.pow(Math.sin(Math.PI * walkT / 0.32), 2);
+      x = clamp(x + dir * speed() * RIDE_SZ * dt, rideX(minCx), rideX(maxCx));
+    } else { // sit: 진행 중 일정이면 앉고, 아니면 두리번
+      setFrame(rd.ongoing ? 'sit' : rd.t % 3 < 1.5 ? 'look' : 'idle');
+      if (rd.t > rd.sit) endRide(false);
+    }
   }
 
   // ---------- 매 프레임 ----------
@@ -342,6 +466,7 @@
         fxT += dt; if (fxT > 1.6) { fxT = 0; fx('z', 'z'); }
         if (t === 1) setState('idle', 2);
         break;
+      case 'ride': if (ride) tickRide(dt); else setState('idle', 1); break;
       case 'held': setFrame('held'); break;
       case 'think': setFrame(stT % 3 < 1.5 ? 'look' : 'idle'); break;
       case 'fall':
@@ -357,10 +482,10 @@
         }
         break;
     }
-    if (st !== 'held' && st !== 'fall') y = floorY();
+    if (st !== 'held' && st !== 'fall' && st !== 'ride') y = floorY();
 
     body.style.transform = `translate(${x}px, ${y}px)`;
-    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) / scaleY}, ${scaleY})`;
+    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) * sz / scaleY}, ${scaleY * sz})`;
     tickTimers();
     placeBubble();
     raf = requestAnimationFrame(tick);
@@ -410,15 +535,15 @@
   // ---------- 마우스 ----------
   let drag = null, patDist = 0, patLast = 0, lastMouse = null, clickTimer = null;
   function overTori(cx, cy) {
-    const lx = (cx - x - TW / 2) * scaleY + TW / 2;
-    const ly = TH + (cy - y - TH + lift) / scaleY;
+    const lx = (cx - x - TW / 2) * scaleY / sz + TW / 2;
+    const ly = TH + (cy - y - TH + lift) / (scaleY * sz);
     if (lx < 0 || ly < 0 || lx >= TW || ly >= TH) return false;
     let mx = Math.floor(lx / TW * MW); const my = Math.floor(ly / TH * MH);
     if (flip) mx = MW - 1 - mx;
     const a = alpha[frame];
     return !!a && a[my * MW + mx] > 30;
   }
-  const onHead = (cy) => cy < y - lift + TH * ((topOf[frame] ?? 0.2) + 0.28);
+  const onHead = (cy) => cy < headTop() + TH * 0.28 * sz;
 
   let prevMouse = null;
   document.addEventListener('mousemove', (e) => {
@@ -462,6 +587,7 @@
       hideBubble();
       if (st === 'sleep') say('으앗, 깼어요!', 1800, { noTalk: true });
       else if (Math.random() < 0.5) say(pick(['으앗!', '어디 가요?', '높다~!']), 1600, { noTalk: true });
+      ride = null; sz = 1;
       setState('held', 9999); body.classList.add('dragging');
     }
     if (drag.moved) {
@@ -558,6 +684,7 @@
       { label: '⤴ 점프', fn: () => play('jump') },
       { label: '✨ 계절 놀이', fn: () => play('special') },
       { label: '🚶 산책', fn: () => play('walk') },
+      { label: '🛤 일정 막대 타기', disabled: !barsNow().length, hint: '월 달력에 여러 날 일정 막대가 있을 때', fn: () => { if (!startRide()) say('지금은 탈 막대가 없어요.', 2200, { noTalk: true }); } },
       { label: '🪑 앉기', fn: () => setState('sit', rand(20, 40)) },
       { label: '💤 낮잠', fn: () => setState('sleep', rand(90, 180)) },
     ]);
@@ -666,6 +793,7 @@
     if (!reactOn) return;
     lastAct = Date.now();
     if (st === 'held' || st === 'fall') return;
+    if (ride && ['dragstart', 'search', 'moved', 'copied', 'deleted', 'completed', 'added'].includes(d.type)) { ride = null; sz = 1; y = floorY(); setState('idle', 0.3); }
     if (st === 'sleep') setState('idle', 0.5);
     switch (d.type) {
       case 'completed':
@@ -755,7 +883,7 @@
     document.body.classList.toggle('tori-on', enabled);
     lane.classList.toggle('hidden', !enabled);
     layer.classList.toggle('hidden', !enabled);
-    if (!enabled) { stopLoop(); hideBubble(); closeChat(); relayout(); return; }
+    if (!enabled) { ride = null; sz = 1; stopLoop(); hideBubble(); closeChat(); relayout(); return; }
     if (!started) {
       started = true;
       await refreshInfo();
@@ -770,7 +898,10 @@
     startLoop();
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopLoop(); else startLoop(); });
-  window.addEventListener('resize', () => { x = clamp(x, minX(), maxX()); if (st !== 'fall' && st !== 'held') y = floorY(); });
+  window.addEventListener('resize', () => {
+    if (ride) { ride = null; sz = 1; setState('idle', 0.5); }
+    x = clamp(x, minX(), maxX()); if (st !== 'fall' && st !== 'held') y = floorY();
+  });
   setInterval(slowTick, 30 * 1000);
   setInterval(async () => { // 하루가 바뀌면 옷(계절)·함께한 날 다시 읽기
     if (!enabled) return;
