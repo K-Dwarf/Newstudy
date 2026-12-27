@@ -1250,7 +1250,8 @@ function refreshSettings() {
     $('#optToriOn').checked = state.prefs.toriOn !== false;
     $('#optToriReact').checked = state.prefs.toriReact !== false;
     $('#optToriShare').checked = !!state.prefs.toriShare;
-    $('#optToriReact').disabled = $('#optToriShare').disabled = state.prefs.toriOn === false;
+    $('#optToriRoom').checked = state.prefs.toriRoom !== false;
+    $('#optToriReact').disabled = $('#optToriShare').disabled = $('#optToriRoom').disabled = state.prefs.toriOn === false;
     calHook('prefs');
     const us = String(state.prefs.uiScale ?? 'auto');
     $('#optUiScale').value = [...$('#optUiScale').options].some((o) => o.value === us) ? us : '';

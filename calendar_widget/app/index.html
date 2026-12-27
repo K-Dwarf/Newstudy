@@ -63,7 +63,18 @@
   <aside id="agendaPanel" class="daypanel hidden" aria-label="선택한 날의 일정"></aside>
   </div>
   <!-- 토리가 걸어 다니는 길 (토리를 끄면 사라짐) -->
-  <div id="toriLane" class="tori-lane hidden" aria-hidden="true"><span id="toriAcorns" class="tori-acorns"></span></div>
+  <div id="toriLane" class="tori-lane hidden">
+    <div id="toriRoom" class="tori-room hidden" aria-hidden="true">
+      <canvas id="toriSky" class="tori-sky"></canvas>
+      <img id="toriRoomArt" class="tori-room-art" src="tori/room/room.png" alt="" draggable="false">
+      <div id="toriJar" class="tori-jar"><canvas id="toriJarFill"></canvas><img src="tori/room/jar.png" alt="" draggable="false"></div>
+      <div id="toriShade" class="tori-shade"></div>
+      <div id="toriLampGlow" class="tori-glow lamp"></div>
+      <div id="toriLaptopGlow" class="tori-glow laptop"></div>
+    </div>
+    <span id="toriAcorns" class="tori-acorns"></span>
+    <button type="button" id="toriRoomBtn" class="tori-room-btn" title="토리의 방 접기"></button>
+  </div>
   <div id="agendaControls" class="agenda-controls hidden">
     <label>일정 목록 위치 <select id="agendaPosition"><option value="bottom">빠른 추가 아래</option><option value="side">오른쪽</option></select></label>
     <label>목록 크기 <input id="agendaSize" type="range" min="20" max="40" step="1"><output id="agendaPercent" for="agendaSize"></output></label>
@@ -147,6 +158,7 @@
 
   <!-- 토리: 그림 층(클릭은 토리 몸 위에서만 받음), 말풍선, 대화 패널 -->
   <div id="toriLayer" class="tori-layer hidden">
+    <div id="toriShadow" class="tori-shadow"></div>
     <div id="toriBody" class="tori-body">
       <img id="toriImg" alt="" draggable="false">
       <span id="toriBadge" class="tori-badge hidden" aria-hidden="true">⏰</span>
@@ -260,6 +272,7 @@
         <div class="box-title">토리 (도토리 요정)</div>
         <label class="check"><input type="checkbox" id="optToriOn"> 토리 보이기</label>
         <label class="check"><input type="checkbox" id="optToriReact"> 일정에 따라 토리가 반응하기 (완료 축하, 곧 시작할 일정 표시 등)</label>
+        <label class="check"><input type="checkbox" id="optToriRoom"> 토리의 방 보이기 (달력 아래 작은 방)</label>
         <label class="check"><input type="checkbox" id="optToriShare"> 토리와 대화할 때 일정 제목 알려주기</label>
         <p class="note">토리와 대화하면 이 PC의 클로드 코드를 통해 클로드에게 보냅니다. 위 칸을 켰을 때만 오늘부터 1주일 일정의 제목과 시각을 함께 보냅니다(메모·장소는 보내지 않음). 토리를 두 번 누르면 대화, 오른쪽 클릭하면 메뉴가 열립니다.</p>
       </section>
@@ -269,6 +282,7 @@
 
   <script src="app.js"></script>
   <script src="decor-ui.js"></script>
+  <script src="tori/room.js"></script>
   <script src="tori/tori.js"></script>
 </body>
 </html>

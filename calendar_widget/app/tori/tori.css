@@ -79,7 +79,7 @@ body.editing .tori-layer { display: none; } /* 스티커 편집 중에는 숨김
 /* 대화 패널 (투명도·꾸미기 패널과 같은 모양) */
 .tori-chat {
   top: auto; bottom: calc(var(--tori-lane, 40px) + 50px); right: 8px; width: min(320px, calc(100% - 16px));
-  max-height: min(430px, calc(100% - 110px)); display: flex; flex-direction: column; gap: 6px; overflow: hidden;
+  max-height: min(430px, calc(100% - var(--tori-lane, 40px) - 70px)); display: flex; flex-direction: column; gap: 6px; overflow: hidden;
 }
 .tori-chat.hidden { display: none; }
 .tori-chat .panel-head { display: flex; align-items: center; gap: 6px; }
@@ -98,3 +98,43 @@ body.editing .tori-layer { display: none; } /* 스티커 편집 중에는 숨김
   flex: 1; resize: none; min-height: 38px; max-height: 90px; font: inherit; font-size: 12.5px;
   background: #11141b; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
 }
+
+/* ---------- 토리의 방 (달력 아래 2.5D 방) ---------- */
+.tori-lane.room { background: none; border-top: 0; overflow: hidden; }
+.tori-room { position: absolute; inset: 0; overflow: hidden; border-radius: 0 0 10px 10px; }
+.tori-room.hidden { display: none; }
+.tori-room::before { /* 달력과 방 사이 원목 몰딩 */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; z-index: 6;
+  background: linear-gradient(#b07a4f, #7a5236); box-shadow: 0 1px 2px #0005;
+}
+.tori-sky, .tori-room-art, .tori-shade, .tori-glow, .tori-jar { position: absolute; pointer-events: none; user-select: none; }
+.tori-sky { left: 0; top: 0; z-index: 0; }
+.tori-room-art { z-index: 1; -webkit-user-drag: none; }
+.tori-jar { z-index: 2; pointer-events: auto; cursor: default; }
+.tori-jar canvas, .tori-jar img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tori-shade { inset: 0; z-index: 3; background: #161b36; opacity: 0; transition: opacity 2s; }
+.tori-glow { z-index: 4; border-radius: 50%; opacity: 0; transition: opacity 1.2s; mix-blend-mode: screen; }
+.tori-glow.lamp { background: radial-gradient(closest-side, #ffe49ebf, #ffc96659 45%, #ffa94d00); }
+.tori-glow.laptop { border-radius: 3px; background: #cfe8ff; box-shadow: 0 0 10px 4px #a8d4ff66, 0 8px 18px 6px #a8d4ff40; mix-blend-mode: normal; }
+.tori-glow.laptop.on { opacity: .82; animation: tori-screen 3s ease-in-out infinite; }
+@keyframes tori-screen { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.12); } }
+.tori-lane.room .tori-acorns {
+  left: auto; top: auto; z-index: 5; padding: 1px 6px; border-radius: 8px; font-size: 10.5px;
+  background: #fff8ecd9; color: #5a3624; border: 1px solid #b07a4f;
+}
+.tori-room-btn {
+  position: absolute; right: 6px; top: 7px; z-index: 7; width: 20px; height: 18px; padding: 0; border-radius: 6px;
+  font-size: 11px; line-height: 16px; background: #fff3e0e6; color: #5c4033; border: 1px solid #8a5a3a; cursor: pointer; opacity: .8; font-weight: bold;
+}
+.tori-room-btn:hover { opacity: 1; }
+.tori-lane:not(.room) .tori-room-btn { top: 50%; transform: translateY(-50%); right: 22px; background: transparent; border-color: var(--line); color: var(--muted); }
+.tori-shadow {
+  position: absolute; left: 0; top: 0; width: 10px; height: 6px; border-radius: 50%; background: #3b1e12;
+  opacity: 0; pointer-events: none; will-change: transform;
+}
+.tori-body img.night { filter: brightness(.82) saturate(.92); }
+.tori-fly {
+  position: absolute; left: 0; top: 0; font-size: 14px; pointer-events: none; text-shadow: none; z-index: 2;
+  transition: transform .9s cubic-bezier(.35, -0.45, .55, 1);
+}
+.tori-room-btn.hidden { display: none; }

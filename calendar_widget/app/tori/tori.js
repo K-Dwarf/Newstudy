@@ -41,6 +41,19 @@
   let sz = 1; // 그림 배율 (막대 위에서는 작게)
   let ride = null; // 막대 타기 중: { ev, key, phase, t, dur, from, to, sit, said }
   const RIDE_SZ = 0.52;
+  // 토리의 방 (room.js): 바닥 앞뒤 깊이, 가구 위 자리, 목표까지 걷기
+  const R = window.ToriRoom;
+  const ROOM_K = 0.8, PERCH_K = 0.74; // 방 안에서의 그림 배율 (가구에 맞춤)
+  let roomWant = true, roomH = 0;      // 방 높이 (0 = 방 없음, 얇은 길)
+  let depth = 0.6, tDepth = 0.6;       // 0 뒤(벽 쪽) ~ 1 앞
+  let ks = 1;                          // 깊이·가구에 따른 배율 (sz 와 곱함)
+  let perch = null;                    // 'chair' | 'cushion'
+  let hop = null, go = null;
+  let skyAt = 0, flying = 0, fellFrom = 0;
+  const K = () => sz * ks;
+  const dscale = () => R.on ? ROOM_K * (0.88 + 0.16 * clamp(depth, 0, 1)) : 1;
+  const shadowEl = document.getElementById('toriShadow');
+  const roomBtn = document.getElementById('toriRoomBtn');
 
   // ---------- 그림 ----------
   let alpha = {}, topOf = {}, outfitPath = '', requested = '';
@@ -67,22 +80,55 @@
     }).catch(() => { if (requested === outfit && outfit !== 'winter') { requested = ''; return loadFrames('winter'); } });
   }
   function setFrame(n) { if (n !== frame) { frame = n; if (outfitPath) img.src = outfitPath + n + '.png'; } }
-  function setState(s, dur) { st = s; stT = 0; stDur = dur || 3; }
+  function setState(s, dur) {
+    if (s !== 'ride' && ride) { ride = null; sz = 1; }
+    if (s !== 'hop' && hop) { if (hop.name == null) perch = null; hop = null; }
+    if (s !== 'go' && go) go = null;
+    st = s; stT = 0; stDur = dur || 3;
+  }
 
   function applySize() {
     [TW, TH, LANE] = SIZES[info.size] || SIZES.m;
     document.documentElement.style.setProperty('--tori-w', TW + 'px');
     document.documentElement.style.setProperty('--tori-h', TH + 'px');
-    document.documentElement.style.setProperty('--tori-lane', LANE + 'px');
+    applyLane();
   }
+  // 방을 펼칠지(설정·창 크기) 정하고 높이를 맞춤. 높이가 바뀌면 true (달력을 다시 그려야 함)
+  function applyLane() {
+    const h = enabled && roomWant ? R.heightFor(W(), H()) : 0;
+    const changed = h !== roomH;
+    roomH = h;
+    document.documentElement.style.setProperty('--tori-lane', (roomH || LANE) + 'px');
+    lane.classList.toggle('room', !!roomH);
+    R.el.classList.toggle('hidden', !roomH);
+    R.layout(W(), H(), roomH);
+    roomBtn.textContent = roomH ? '⌄' : '🏠';
+    roomBtn.title = roomH ? '토리의 방 접기' : '토리의 방 펼치기';
+    roomBtn.classList.toggle('hidden', roomWant && !roomH); // 창이 작아서 접힌 때는 버튼 없음
+    if (!roomH) { perch = null; hop = null; go = null; R.setLaptop(false); }
+    if (changed && enabled && focus && focus.phase === 'focus' && !ride && !['held', 'fall'].includes(st)) {
+      if (roomH) setTimeout(() => { if (focus && R.on && perch !== 'chair') goDesk(); }, 0); else setState('focus', 9999);
+    }
+    placeAcornTag();
+    return changed;
+  }
+  function placeAcornTag() {
+    if (!roomH) { acornEl.style.left = acornEl.style.top = ''; return; }
+    acornEl.style.left = '6px'; acornEl.style.top = (roomH - 21) + 'px'; // 방 왼쪽 아래 바닥 구석
+  }
+  const laneH = () => roomH || LANE;
   function applyAppearance() {
     document.body.dataset.toriSeason = info.appearance.outfit;
+    R.setSeason(info.appearance.season || info.appearance.outfit);
     return loadFrames(info.appearance.outfit);
   }
   function updateAcorns() {
     const lv = info.level?.level || 1;
-    acornEl.textContent = `🌰 ${info.acorns} · 친밀도 Lv.${lv}`;
+    acornEl.textContent = roomH ? `🌰 ${info.acorns} · Lv.${lv}` : `🌰 ${info.acorns} · 친밀도 Lv.${lv}`;
     acornEl.title = '일정을 완료할 때마다 도토리를 하나씩 모아요. 쓰다듬기·대화·함께한 날로 친밀도가 올라요.';
+    document.getElementById('toriJar').title = `도토리 ${info.acorns}개 · 친밀도 Lv.${lv}\n일정을 완료하면 병에 도토리가 하나씩 모여요.`;
+    if (!flying) R.setAcorns(info.acorns);
+    placeAcornTag();
   }
   async function refreshInfo() {
     const before = info.level?.level || 1;
@@ -99,7 +145,9 @@
 
   // ---------- 위치 ----------
   const W = () => window.innerWidth, H = () => window.innerHeight;
-  const floorY = () => H() - TH - 3;
+  const floorY = () => R.on ? R.footY(depth) - TH : H() - TH - 3;
+  const frontY = () => R.on ? R.footY(1) - TH : floorY();
+  const perchY = () => R.spot(perch).y - TH;
   const minX = () => -TW * 0.12;
   const maxX = () => W() - TW * 0.88 - 16; // 오른쪽 아래 크기 조절 손잡이는 비워 둠
 
@@ -119,7 +167,7 @@
   }
   function hideBubble() { clearTimeout(bubbleTimer); pinnedReply = false; bubble.classList.remove('show'); }
   // 머리 꼭대기 y (그림 배율·점프 높이 반영)
-  const headTop = () => y + TH - lift - TH * (1 - (topOf[frame] ?? 0.2)) * sz;
+  const headTop = () => y + TH - lift - TH * (1 - (topOf[frame] ?? 0.2)) * K();
   function placeBubble() {
     const headY = headTop();
     const cx = x + TW / 2;
@@ -227,11 +275,53 @@
   const CLICK_LINES = ['네, 부르셨어요?', '헤헤, 안녕하세요!', '토리 여기 있어요!', '두 번 누르면 이야기할 수 있어요.'];
 
   function walk(direction, seconds, hop) {
+    if (perch && R.on) return hopDown(() => walk(direction, seconds, hop));
     dir = direction; hopAt = hop ? rand(0.8, 1.6) : Infinity; turnSeconds = seconds; walkT = 0;
+    if (R.on) tDepth = rand(0.1, 1);
     if (flip !== (dir < 0)) setState('turn', 0.22); else setState('walk', seconds);
   }
-  const speed = () => TW * 0.62; // 그림 크기에 맞춘 걷는 속도 (px/초)
+  const speed = () => TW * 0.62 * (R.on && !ride ? ks : 1); // 그림 크기에 맞춘 걷는 속도 (px/초)
+  // ---------- 방 안에서 ----------
+  function goTo(cx, d, then) {
+    if (ride) { ride = null; sz = 1; ks = dscale(); y = floorY(); } // 막대 위였으면 바로 내려와서
+    if (perch) return hopDown(() => goTo(cx, d, then)); // 가구 위면 먼저 내려옴
+    go = { x: cx, depth: d, then }; setState('go', 9999);
+  }
+  function hopOnto(name, then) {
+    const p = R.spot(name);
+    hop = { from: { x, y }, to: { x: p.x - TW / 2, y: p.y - TH }, t: 0, dur: 0.5, k0: ks, k1: PERCH_K, name, then };
+    setState('hop', 9999);
+  }
+  function hopDown(then) {
+    const d = 0.12, was = perch;
+    perch = null; depth = tDepth = d;
+    const nx = was === 'cushion' ? x - TW * 0.3 : x + TW * 0.25;
+    hop = { from: { x, y }, to: { x: clamp(nx, minX(), maxX()), y: R.footY(d) - TH }, t: 0, dur: 0.42, k0: ks, k1: dscale(), name: null, then };
+    setState('hop', 9999);
+  }
+  const night = () => R.on && R.darkness() > 0.75;
+  const WINDOW_LINES = {
+    spring: ['밖에 벚꽃잎이 날려요.', '봄바람이 살랑살랑해요.'], summer: ['나뭇잎이 반짝반짝해요.', '밤에는 반딧불이 와요!'],
+    autumn: ['낙엽이 빙글빙글 떨어져요.', '단풍이 예쁘게 들었어요.'], winter: ['밖에 눈이 와요!', '창문에 입김 호~'],
+  };
+  function playRoom(action) {
+    if (!R.on) return play(action === 'nap' ? 'sleep' : action === 'cushion' ? 'sit' : 'walk');
+    if (action === 'cushion' || action === 'nap') {
+      const c = R.spot('cushion');
+      goTo(c.x, 0.05, () => hopOnto('cushion', () => {
+        if (action === 'nap') setState('sleep', rand(40, 90)); else setState('sit', rand(8, 16));
+      }));
+    } else if (action === 'window') {
+      goTo(R.spot('window').x, 0, () => {
+        flip = false; setState('look', 4);
+        if (Math.random() < 0.3) say(night() ? '밤하늘에 별이 떴어요.' : pick(WINDOW_LINES[R.season] || WINDOW_LINES.winter), 3000, { noTalk: true });
+      });
+    } else if (action === 'rug') {
+      goTo(R.spot('rug').x + rand(-TW * 0.4, TW * 0.4), rand(0.45, 0.75), () => play(pick(['sit', 'stretch', 'dance', 'idle'])));
+    }
+  }
   function play(action) {
+    if (['cushion', 'nap', 'window', 'rug'].includes(action)) { if (R.on) return playRoom(action); action = action === 'nap' ? 'sleep' : 'walk'; }
     if (action === 'walk' || action === 'skip') {
       const d = x - minX() < TW ? 1 : maxX() - x < TW ? -1 : pick([-1, 1]);
       walk(d, rand(2.5, 5), action === 'skip');
@@ -253,7 +343,8 @@
     }
   }
   function decide() {
-    if (focus && focus.phase === 'focus') return setState('focus', 9999);
+    if (focus && focus.phase === 'focus') return R.on && perch !== 'chair' ? goDesk() : setState('focus', 9999);
+    if (perch) return hopDown(() => setState('idle', rand(0.6, 1.4))); // 가구에서 내려온 뒤 다음 행동
     if (watching) return setState('look', 1.5);
     const busySoon = !!badge && !badge.classList.contains('hidden');
     const weights = {
@@ -261,7 +352,11 @@
       sit: ongoing() ? 26 : 14, idle: 10, talk: 3, sleep: Date.now() - lastAct > 5 * 60 * 1000 ? 18 : 2,
       ride: barsNow().length ? 9 : 0,
     };
-    if (!weights.ride) delete weights.ride;
+    if (R.on) {
+      const sleepy = Date.now() - lastAct > 5 * 60 * 1000 || night();
+      Object.assign(weights, { sleep: 0, cushion: 10, nap: sleepy ? 22 : 2, window: 8, rug: 6 });
+    }
+    for (const k of Object.keys(weights)) if (!weights[k]) delete weights[k];
     delete weights[previousAction];
     let roll = Math.random() * Object.values(weights).reduce((a, b) => a + b, 0);
     for (const [a, w] of Object.entries(weights)) { roll -= w; if (roll < 0) { previousAction = a; return play(a); } }
@@ -278,7 +373,7 @@
       const ev = evOf.get(b);
       if (!ev) return;
       const r = b.getBoundingClientRect();
-      if (r.width < TW * RIDE_SZ * 0.9 || r.top < TH * RIDE_SZ + 4 || r.bottom > H() - LANE) return;
+      if (r.width < TW * RIDE_SZ * 0.9 || r.top < TH * RIDE_SZ + 4 || r.bottom > H() - laneH()) return;
       out.push({ b, ev, r });
     });
     return out;
@@ -313,8 +408,9 @@
     ride = {
       ev: pickV.ev, key: evKey(pickV.ev) + '|' + Math.round(r.top), phase: 'up', t: 0, dur: 0.7,
       from: { x, y }, to: { x: rideX(sx), y: rideY(r) }, targetCx: tx, sit: rand(5, 10), said: false,
-      ongoing: todayXOn(r) != null,
+      ongoing: todayXOn(r) != null, k0: K(),
     };
+    perch = null; go = null; hop = null; sz = K(); ks = 1;
     dir = sx < x + TW / 2 ? -1 : 1; flip = dir < 0;
     hideBubble();
     setState('ride', 9999);
@@ -343,10 +439,10 @@
       x = rd.from.x + (rd.to.x - rd.from.x) * k;
       const peak = Math.min(rd.from.y, rd.to.y) - TH * 0.35;
       y = (1 - k) * (1 - k) * rd.from.y + 2 * (1 - k) * k * peak + k * k * rd.to.y;
-      sz = rd.phase === 'up' ? 1 + (RIDE_SZ - 1) * k : RIDE_SZ + (1 - RIDE_SZ) * k;
+      sz = rd.phase === 'up' ? rd.k0 + (RIDE_SZ - rd.k0) * k : RIDE_SZ + (dscale() - RIDE_SZ) * k;
       if (k === 1) {
         if (rd.phase === 'up') { rd.phase = 'walk'; rd.t = 0; }
-        else { ride = null; sz = 1; y = floorY(); setState('land', 0.2); }
+        else { ride = null; sz = 1; ks = dscale(); y = floorY(); setState('land', 0.2); }
       }
       return;
     }
@@ -391,6 +487,8 @@
     stT += dt;
     lift = 0; scaleY = 1;
     const t = Math.min(1, stT / stDur);
+    if (!ride) ks = hop ? hop.k0 + (hop.k1 - hop.k0) * Math.min(1, hop.t / hop.dur) : perch ? PERCH_K : dscale();
+    if (R.on && now - skyAt > 66) { skyAt = now; R.drawSky(now); }
 
     nextFlake -= dt;
     if (nextFlake <= 0) {
@@ -420,6 +518,7 @@
         setFrame(FRAMES[Math.floor(walkT / 0.14) % 4]);
         lift = 1.2 * Math.pow(Math.sin(Math.PI * walkT / 0.28), 2);
         x += dir * speed() * dt;
+        if (R.on) depth += clamp(tDepth - depth, -0.3 * dt, 0.3 * dt);
         if (x < minX() || x > maxX()) { x = clamp(x, minX(), maxX()); walk(-dir, rand(1, 2.2), false); }
         else if (stT >= hopAt) { movingJump = true; setState('crouch', 0.12); }
         else if (t === 1) setState('idle', rand(1, 3));
@@ -467,14 +566,52 @@
         if (t === 1) setState('idle', 2);
         break;
       case 'ride': if (ride) tickRide(dt); else setState('idle', 1); break;
+      case 'go': {
+        if (!go || !R.on) { go = null; setState('idle', 1); break; }
+        const dx = go.x - (x + TW / 2);
+        depth += clamp(go.depth - depth, -0.45 * dt, 0.45 * dt);
+        if (Math.abs(dx) < 4 && Math.abs(go.depth - depth) < 0.03) { const fn = go.then; go = null; setFrame('idle'); fn(); break; }
+        if (Math.abs(dx) >= 4) {
+          dir = Math.sign(dx); flip = dir < 0; walkT += dt;
+          setFrame(FRAMES[Math.floor(walkT / 0.14) % 4]);
+          lift = 1.2 * Math.pow(Math.sin(Math.PI * walkT / 0.28), 2);
+          x = clamp(x + dir * Math.min(Math.abs(dx), speed() * dt), minX(), maxX());
+        } else setFrame('idle');
+        if (stT > 14) { go = null; setState('idle', 1); }
+        break;
+      }
+      case 'hop': {
+        if (!hop) { setState('idle', 1); break; }
+        hop.t += dt;
+        const k = Math.min(1, hop.t / hop.dur);
+        setFrame(k < 0.15 ? 'crouch' : 'jump');
+        const peak = Math.min(hop.from.y, hop.to.y) - TH * 0.28;
+        x = hop.from.x + (hop.to.x - hop.from.x) * k;
+        y = (1 - k) * (1 - k) * hop.from.y + 2 * (1 - k) * k * peak + k * k * hop.to.y;
+        if (k === 1) {
+          perch = hop.name; const fn = hop.then; hop = null;
+          if (fn) fn(); else setState('idle', 1);
+        }
+        break;
+      }
       case 'held': setFrame('held'); break;
       case 'think': setFrame(stT % 3 < 1.5 ? 'look' : 'idle'); break;
       case 'fall':
         setFrame('held');
+        const feetBefore = y + TH;
         vy += GRAV * dt; x += vx * dt; y += vy * dt;
         if (x < minX()) { x = minX(); vx = -vx * 0.5; }
         if (x > maxX()) { x = maxX(); vx = -vx * 0.5; }
         if (y < 0) { y = 0; vy = Math.abs(vy) * 0.3; }
+        if (R.on) {
+          const c = R.spot('cushion');
+          const cx = x + TW / 2;
+          if (cx > c.x0 && cx < c.x1 && vy > 0 && feetBefore <= c.y + 2 && y + TH >= c.y - 2 && fellFrom < c.y) {
+            perch = 'cushion'; y = perchY(); vx = vy = 0; movingJump = false;
+            setState('sit', rand(8, 15)); fx('♥'); say(pick(['폭신폭신해요!', '여기 좋아요~']), 2000, { noTalk: true });
+            break;
+          }
+        }
         if (y >= floorY()) {
           y = floorY();
           if (vy > 520) { vy = -vy * 0.35; vx *= 0.7; }
@@ -482,13 +619,43 @@
         }
         break;
     }
-    if (st !== 'held' && st !== 'fall' && st !== 'ride') y = floorY();
+    if (!['held', 'fall', 'ride', 'hop'].includes(st)) y = perch && R.on ? perchY() : floorY();
+    if (st === 'held' && R.on) depth = clamp(R.depthOf(y + TH), 0, 1);
 
     body.style.transform = `translate(${x}px, ${y}px)`;
-    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) * sz / scaleY}, ${scaleY * sz})`;
+    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) * K() / scaleY}, ${scaleY * K()})`;
+    drawShadow();
     tickTimers();
     placeBubble();
     raf = requestAnimationFrame(tick);
+  }
+  // 발밑 그림자: 방 안에서만. 들려 있으면 바닥에 옅게
+  function drawShadow() {
+    if (!R.on || ride) { shadowEl.style.opacity = '0'; img.classList.remove('night'); return; }
+    const dark = R.darkness();
+    img.classList.toggle('night', dark > 0.6);
+    const groundY = perch ? R.spot(perch).y : hop ? hop.to.y + TH : ['held', 'fall'].includes(st) ? R.footY(depth) : y + TH;
+    const up = Math.max(0, groundY - (y + TH) + lift);
+    const k = K() * Math.max(0.4, 1 - up / 160);
+    const w = TW * 0.46 * k, h = Math.max(3, 7 * k);
+    shadowEl.style.width = w + 'px'; shadowEl.style.height = h + 'px';
+    shadowEl.style.transform = `translate(${x + TW / 2 - w / 2}px, ${groundY - h * 0.6}px)`;
+    shadowEl.style.opacity = String((dark > 0.6 ? 0.16 : 0.25) * Math.max(0.3, 1 - up / 120));
+  }
+  // 도토리가 토리 머리에서 병으로 날아감
+  function flyAcorn() {
+    if (!R.on) return;
+    const e = document.createElement('div');
+    e.className = 'tori-fly'; e.textContent = '🌰';
+    const sx0 = x + TW / 2, sy0 = headTop();
+    e.style.transform = `translate(${sx0}px, ${sy0}px)`;
+    layer.appendChild(e);
+    flying++;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const j = R.jarCenter();
+      e.style.transform = `translate(${j.x - 7}px, ${j.y - 9}px) scale(.7)`;
+    }));
+    setTimeout(() => { e.remove(); flying--; R.setAcorns(info.acorns); }, 950);
   }
   function startLoop() { if (!raf && enabled && !document.hidden) { prev = performance.now(); raf = requestAnimationFrame(tick); } }
   function stopLoop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
@@ -501,7 +668,7 @@
       timerEl.classList.toggle('hidden', bubble.classList.contains('show'));
       if (left <= 0) {
         if (focus.phase === 'focus') {
-          focus = { phase: 'break', end: Date.now() + focus.breakMin * 60000 };
+          focus = { phase: 'break', end: Date.now() + focus.breakMin * 60000 }; R.setLaptop(false);
           setState('happy', 2); fx('♪');
           say(`집중 끝! 이제 ${Math.round((focus.end - Date.now()) / 60000)}분 쉬어요. 기지개 쭉~`, 8000, { noTalk: true, force: true });
         } else {
@@ -535,15 +702,15 @@
   // ---------- 마우스 ----------
   let drag = null, patDist = 0, patLast = 0, lastMouse = null, clickTimer = null;
   function overTori(cx, cy) {
-    const lx = (cx - x - TW / 2) * scaleY / sz + TW / 2;
-    const ly = TH + (cy - y - TH + lift) / (scaleY * sz);
+    const lx = (cx - x - TW / 2) * scaleY / K() + TW / 2;
+    const ly = TH + (cy - y - TH + lift) / (scaleY * K());
     if (lx < 0 || ly < 0 || lx >= TW || ly >= TH) return false;
     let mx = Math.floor(lx / TW * MW); const my = Math.floor(ly / TH * MH);
     if (flip) mx = MW - 1 - mx;
     const a = alpha[frame];
     return !!a && a[my * MW + mx] > 30;
   }
-  const onHead = (cy) => cy < headTop() + TH * 0.28 * sz;
+  const onHead = (cy) => cy < headTop() + TH * 0.28 * K();
 
   let prevMouse = null;
   document.addEventListener('mousemove', (e) => {
@@ -587,11 +754,12 @@
       hideBubble();
       if (st === 'sleep') say('으앗, 깼어요!', 1800, { noTalk: true });
       else if (Math.random() < 0.5) say(pick(['으앗!', '어디 가요?', '높다~!']), 1600, { noTalk: true });
-      ride = null; sz = 1;
+      ride = null; sz = 1; perch = null; hop = null; go = null;
+      if (focus) R.setLaptop(false);
       setState('held', 9999); body.classList.add('dragging');
     }
     if (drag.moved) {
-      x = clamp(drag.x + dx, minX(), maxX()); y = clamp(drag.y + dy, 0, floorY());
+      x = clamp(drag.x + dx, minX(), maxX()); y = clamp(drag.y + dy, 0, frontY());
       drag.samples.push({ x: e.clientX, y: e.clientY, t: performance.now() });
       if (drag.samples.length > 6) drag.samples.shift();
     }
@@ -609,6 +777,7 @@
       tvx = (b.x - a.x) / ddt; tvy = (b.y - a.y) / ddt;
     }
     vx = clamp(tvx, -1800, 1800); vy = clamp(tvy, -1800, 1800);
+    fellFrom = y + TH;
     landMsg = Math.abs(vx) + Math.abs(vy) > 1200 ? pick(['휴~ 어지러워요.', '우와, 날았어요!', '살살 해 주세요~']) : null;
     setState('fall', 9999);
   });
@@ -653,11 +822,12 @@
       { label: '📋 오늘 일정 알려줘', fn: async () => { await loadWeek(true); setState('talk', 3); say(briefing(), 9000, { noTalk: true }); } },
       '-',
       focus
-        ? { label: '⏹ 집중 타이머 멈추기', fn: () => { focus = null; timerEl.classList.add('hidden'); setState('idle', 2); say('타이머를 멈췄어요.', 2500); } }
+        ? { label: '⏹ 집중 타이머 멈추기', fn: () => { focus = null; R.setLaptop(false); timerEl.classList.add('hidden'); setState('idle', 2); say('타이머를 멈췄어요.', 2500); } }
         : { label: '⏱ 집중 타이머…' + focusHint, fn: () => focusMenu(mx, my, gap) },
       { label: '🎈 토리에게 부탁하기…', fn: () => askMenu(mx, my) },
       { label: `👗 옷 갈아입기… (지금: ${SEASON_KO[info.appearance.outfit]})`, fn: () => outfitMenu(mx, my) },
       { label: '↔ 토리 크기…', fn: () => sizeMenu(mx, my) },
+      { label: roomWant ? '🏠 토리의 방 접기' : '🏠 토리의 방 펼치기', fn: () => setPref('toriRoom', !roomWant).catch((e) => toast(e.message, true)) },
       '-',
       { label: '클로드 로그인 (대화가 안 될 때)', fn: () => call(C.toriLogin).catch((e) => toast(e.message, true)) },
       { label: '토리 숨기기', fn: () => setPref('toriOn', false).then(() => toast('토리를 숨겼어요. ⚙ 설정이나 트레이 메뉴에서 다시 켤 수 있어요.')) },
@@ -672,10 +842,15 @@
     if (gap != null && gap > 8 && gap < 60) items.unshift({ label: `다음 일정 전까지 ${gap - 3}분 집중`, fn: () => startFocus(gap - 3, 0) });
     showMenu(mx, my, items);
   }
+  function goDesk() {
+    if (!R.on) return setState('focus', 9999);
+    const c = R.spot('chair');
+    goTo(c.x, 0, () => hopOnto('chair', () => { flip = false; R.setLaptop(true); setState('focus', 9999); }));
+  }
   function startFocus(min, breakMin) {
     focus = { phase: 'focus', end: Date.now() + min * 60000, breakMin };
     timerEl.classList.remove('hidden');
-    setState('focus', 9999);
+    if (R.on && !ride && !['held', 'fall'].includes(st)) goDesk(); else setState('focus', 9999);
     say(`${min}분 동안 집중해요. 토리도 조용히 있을게요.`, 3500, { noTalk: true, force: true });
   }
   function askMenu(mx, my) {
@@ -685,8 +860,10 @@
       { label: '✨ 계절 놀이', fn: () => play('special') },
       { label: '🚶 산책', fn: () => play('walk') },
       { label: '🛤 일정 막대 타기', disabled: !barsNow().length, hint: '월 달력에 여러 날 일정 막대가 있을 때', fn: () => { if (!startRide()) say('지금은 탈 막대가 없어요.', 2200, { noTalk: true }); } },
+      { label: '🪟 창밖 구경', disabled: !R.on, hint: '토리의 방을 펼쳤을 때', fn: () => play('window') },
+      { label: '🛋 쿠션에서 쉬기', disabled: !R.on, hint: '토리의 방을 펼쳤을 때', fn: () => playRoom('cushion') },
       { label: '🪑 앉기', fn: () => setState('sit', rand(20, 40)) },
-      { label: '💤 낮잠', fn: () => setState('sleep', rand(90, 180)) },
+      { label: '💤 낮잠', fn: () => R.on ? (play('nap'), 0) : setState('sleep', rand(90, 180)) },
     ]);
   }
   function outfitMenu(mx, my) {
@@ -794,12 +971,14 @@
     lastAct = Date.now();
     if (st === 'held' || st === 'fall') return;
     if (ride && ['dragstart', 'search', 'moved', 'copied', 'deleted', 'completed', 'added'].includes(d.type)) { ride = null; sz = 1; y = floorY(); setState('idle', 0.3); }
+    if ((perch || go || hop) && ['moved', 'copied'].includes(d.type)) { perch = hop = go = null; y = floorY(); setState('idle', 0.3); }
     if (st === 'sleep') setState('idle', 0.5);
     switch (d.type) {
       case 'completed':
         if (d.completed) {
           saveInfo({ acornsAdd: 1 });
-          play('jump'); fx('🌰', 'acorn'); setTimeout(() => fx('♥'), 300);
+          if (R.on && !perch) { play('jump'); flyAcorn(); } else if (R.on) flyAcorn(); else { play('jump'); fx('🌰', 'acorn'); }
+          setTimeout(() => fx('♥'), 300);
           loadWeek(true).then(() => {
             const list = todayEvents() || [];
             const mine = list.filter(editable);
@@ -862,7 +1041,7 @@
     if (typeof refreshSettings === 'function') refreshSettings();
     else applyPrefs();
   }
-  ['optToriOn:toriOn', 'optToriReact:toriReact', 'optToriShare:toriShare'].forEach((pair) => {
+  ['optToriOn:toriOn', 'optToriReact:toriReact', 'optToriShare:toriShare', 'optToriRoom:toriRoom'].forEach((pair) => {
     const [id, key] = pair.split(':');
     document.getElementById(id).addEventListener('change', (e) => setPref(key, e.target.checked).catch((err) => toast(err.message, true)));
   });
@@ -876,10 +1055,21 @@
     const want = p.toriOn !== false;
     reactOn = p.toriReact !== false;
     shareOn = p.toriShare === true;
+    const roomBefore = roomWant;
+    roomWant = p.toriRoom !== false;
     if (!reactOn) badge.classList.add('hidden');
     updateShareNote();
-    if (want === enabled) return;
+    if (want === enabled) {
+      if (enabled && roomBefore !== roomWant) {
+        ride = null; sz = 1;
+        if (applyLane()) relayout();
+        updateAcorns();
+        x = clamp(x, minX(), maxX()); if (!['held', 'fall'].includes(st)) { y = floorY(); setState('idle', 0.5); }
+      }
+      return;
+    }
     enabled = want;
+    applyLane(); updateAcorns();
     document.body.classList.toggle('tori-on', enabled);
     lane.classList.toggle('hidden', !enabled);
     layer.classList.toggle('hidden', !enabled);
@@ -900,8 +1090,12 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopLoop(); else startLoop(); });
   window.addEventListener('resize', () => {
     if (ride) { ride = null; sz = 1; setState('idle', 0.5); }
+    if (go || hop) { go = hop = null; setState('idle', 0.5); }
+    if (enabled && applyLane()) { updateAcorns(); relayout(); }
+    if (perch && R.on) x = R.spot(perch).x - TW / 2;
     x = clamp(x, minX(), maxX()); if (st !== 'fall' && st !== 'held') y = floorY();
   });
+  roomBtn.addEventListener('click', () => setPref('toriRoom', !roomWant).catch((e) => toast(e.message, true)));
   setInterval(slowTick, 30 * 1000);
   setInterval(async () => { // 하루가 바뀌면 옷(계절)·함께한 날 다시 읽기
     if (!enabled) return;

@@ -58,6 +58,7 @@ function prefs() {
     toriOn: s.toriOn !== false,
     toriReact: s.toriReact !== false,
     toriShare: s.toriShare === true,
+    toriRoom: s.toriRoom !== false,
     packaged: app.isPackaged,
     demo: DEMO,
     version: app.getVersion(),
@@ -355,7 +356,7 @@ handle('app:openLink', (url) => {
 
 // 토리 설정 (켜기/끄기, 일정 반응, 일정 제목 공유)
 handle('tori:setPref', (key, on) => {
-  if (!['toriOn', 'toriReact', 'toriShare'].includes(key)) throw new Error('알 수 없는 설정입니다.');
+  if (!['toriOn', 'toriReact', 'toriShare', 'toriRoom'].includes(key)) throw new Error('알 수 없는 설정입니다.');
   store.saveSettings({ [key]: !!on });
   notifyPrefs();
   return prefs();
