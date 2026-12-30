@@ -4,8 +4,9 @@
 (function () {
   'use strict';
   const C = window.cal;
-  const FRAMES = 'walk_a walk_b walk_c walk_d walk_e walk_f walk_g walk_h idle blink look sit sleep happy crouch special'.split(' ')
-    .concat(...['dance:abcdefgh', 'shy:abcd', 'kiss:abcd', 'yawn:abcd', 'wave:abcd', 'dangle:abc', 'leap:abc', 'kick:ab']
+  const FRAMES = 'walk_a walk_b walk_c walk_d walk_e walk_f walk_g walk_h idle blink sit crouch'.split(' ')
+    .concat(...['dance:abcdefgh', 'shy:abcd', 'kiss:abcd', 'yawn:abcd', 'wave:abcd', 'dangle:abc', 'leap:abc', 'kick:ab',
+      'look:abcd', 'joy:abcd', 'special:abcd', 'stand:ab', 'sleep:ab']
       .map((g) => { const [n, cs] = g.split(':'); return [...cs].map((c) => n + '_' + c); }));
   // 여러 장짜리 동작: [그림, 초] 순서. loop 가 아니면 마지막 그림에서 멈춤
   const seq = (name, str, loop) => {
@@ -13,10 +14,14 @@
     return { list, loop, total: list.reduce((a, b) => a + b[1], 0) };
   };
   const ANIM = {
-    dance: seq('dance', 'a:.14 b:.14 c:.14 d:.14 e:.14 f:.14 g:.14 h:.14', true),
+    dance: seq('dance', 'a:.3 b:.26 c:.4 d:.22 e:.5 f:.26 g:.4 h:.22', true),
     shy: seq('shy', 'a:.18 b:.32 c:.16 d:.32 a:.16 b:.32 c:.16 d:.32 a:.2'),
     kiss: seq('kiss', 'a:.36 b:.12 c:.8 b:.12 d:.3'),
     stretch: seq('yawn', 'a:.35 b:.25 c:.85 b:.2 d:.35'),
+    look: seq('look', 'a:1.1 b:1.2 a:.5 c:1.2', true),
+    happy: seq('joy', 'a:.16 b:.22 a:.12 c:.3 a:.12 b:.22 d:.3'),
+    special: seq('special', 'a:.7 b:.6 c:.9 d:1.2'),
+    stand: seq('stand', 'a:.9 idle:.3 b:.9'),
     talk: seq('wave', 'a:.16 b:.16 c:.16 b:.16 c:.16 b:.16 c:.16 d:.2 idle:.2'),
     dangle: seq('dangle', 'a:.14 b:.1 c:.14 b:.1', true),
     kick: seq('kick', 'a:.24 sit:.16 b:.24 sit:.16 a:.24 sit:.16 b:.24 sit:.16'),
@@ -53,7 +58,7 @@
   let TW = 104, TH = 78, LANE = 40;
   let x = 40, y = 0, vx = 0, vy = 0;
   let st = 'idle', stT = 0, stDur = 3, dir = 1, flip = false, frame = 'idle';
-  let walkT = 0, fxT = 0, lift = 0, scaleY = 1, tilt = 0, nextBlink = 3, nextKick = 4, turnSeconds = 2, hopAt = Infinity, movingJump = false;
+  let walkT = 0, fxT = 0, lift = 0, scaleY = 1, tilt = 0, nextBlink = 3, nextKick = 4, nextStand = 5, turnSeconds = 2, hopAt = Infinity, movingJump = false;
   let previousAction = null, landMsg = null, lastAct = Date.now(), lastMumble = 0;
   let focus = null; // { phase: 'focus'|'break', end, breakMin }
   let chatOpen = false, thinking = false;
@@ -108,6 +113,7 @@
     if (s !== 'hop' && hop) { if (hop.name == null) perch = null; hop = null; }
     if (s !== 'go' && go) go = null;
     if (s === 'sit') nextKick = rand(2.5, 6);
+    if (s === 'idle' && nextStand <= 0) nextStand = rand(2, 6);
     st = s; stT = 0; stDur = dur || 3;
   }
 
@@ -362,7 +368,7 @@
       lastMumble = Date.now();
       setState('idle', 2); say(pick(MUMBLE[info.appearance.outfit].concat(LINES.slice(0, 2 + (info.level?.level || 1)))));
     } else {
-      const dur = { idle: rand(2, 4), sit: rand(6, 14), sleep: rand(25, 60), look: 2.4, stretch: ANIM.stretch.total, dance: 3.36, shy: ANIM.shy.total, kiss: ANIM.kiss.total };
+      const dur = { idle: rand(2, 4), sit: rand(6, 14), sleep: rand(25, 60), look: ANIM.look.total, stretch: ANIM.stretch.total, dance: ANIM.dance.total * 2, shy: ANIM.shy.total, kiss: ANIM.kiss.total };
       setState(action, dur[action] || 2);
     }
   }
@@ -498,7 +504,7 @@
       lift = 1 * Math.pow(Math.sin(Math.PI * walkT / 0.32), 2);
       x = clamp(x + dir * speed() * RIDE_SZ * dt, rideX(minCx), rideX(maxCx));
     } else { // sit: 진행 중 일정이면 앉고, 아니면 두리번
-      setFrame(rd.ongoing ? 'sit' : rd.t % 3 < 1.5 ? 'look' : 'idle');
+      setFrame(rd.ongoing ? 'sit' : rd.t % 3 < 1.5 ? 'look_a' : 'idle');
       if (rd.t > rd.sit) endRide(false);
     }
   }
@@ -527,11 +533,13 @@
 
     switch (st) {
       case 'idle':
-        nextBlink -= dt;
-        setFrame(nextBlink <= 0 ? 'blink' : 'idle');
+        if (nextStand > 0) nextBlink -= dt; // 자세를 바꾸는 동안은 눈 깜빡임을 미룸
+        nextStand -= dt; // 가끔 발끝을 톡톡 하며 자세를 바꿔 섬
+        setFrame(nextStand <= 0 ? frameAt(ANIM.stand, -nextStand) : nextBlink <= 0 ? 'blink' : 'idle');
+        if (nextStand <= -ANIM.stand.total) nextStand = rand(5, 11);
         if (nextBlink <= -0.12) nextBlink = rand(2.2, 6);
         scaleY += 0.014 * Math.sin(now / 520);
-        if (t === 1 && !chatOpen && !thinking) decide();
+        if (t === 1 && nextStand > 0 && !chatOpen && !thinking) decide();
         break;
       case 'turn':
         setFrame('idle');
@@ -568,9 +576,10 @@
         break;
       case 'dance': {
         setFrame(frameAt(ANIM.dance, stT));
-        const beat = stT / 0.56; // 네 장 = 한쪽으로 한 번
-        lift = Math.abs(Math.sin(beat * Math.PI)) * TH * 0.05;
-        tilt = Math.sin(beat * Math.PI) * 3;
+        const sway = Math.sin(2 * Math.PI * stT / ANIM.dance.total); // 왼쪽 → 오른쪽으로 한 번씩
+        lift = sway * sway * TH * 0.035;
+        tilt = -3 * sway;
+        [0.6, 1.9, 3.2, 4.4].forEach((at) => { if (stPrev < at && stT >= at) fx('♪'); });
         if (t === 1) setState('idle', 2);
         break;
       }
@@ -601,8 +610,9 @@
         if (t === 1) { flip = false; setState('idle', 1); } break;
       case 'focus': setFrame('sit'); break;
       case 'sleep':
-        flip = false; setFrame('sleep');
-        scaleY += 0.025 * Math.sin(now / 570); // 새근새근
+        flip = false;
+        scaleY += 0.025 * Math.sin(stT / 0.57); // 새근새근
+        setFrame(Math.sin(stT / 0.57) >= 0 ? 'sleep_a' : 'sleep_b');
         fxT += dt; if (fxT > 1.6) { fxT = 0; fx('z', 'z'); }
         if (t === 1) setState('idle', 2);
         break;
@@ -639,7 +649,7 @@
         setFrame(stT < 1.44 ? frameAt(ANIM.dangle, stT) : 'dangle_b');
         tilt = Math.sin(now / 160) * (stT < 1.44 ? 5 : 2.5);
         break;
-      case 'think': setFrame(stT % 3 < 1.5 ? 'look' : 'idle'); break;
+      case 'think': setFrame(stT % 4 < 2.8 ? 'look_d' : 'look_a'); break;
       case 'fall':
         setFrame(frameAt(ANIM.dangle, stT));
         const feetBefore = y + TH;
@@ -1032,7 +1042,7 @@
             const mine = list.filter(editable);
             if (mine.length && mine.every((v) => v.completed) && celebratedDay !== todayYmd()) {
               celebratedDay = todayYmd();
-              setTimeout(() => { setState('dance', 3.36); say('오늘 할 일을 전부 끝냈어요! 도토리 바구니가 가득해요!', 6000, { noTalk: true }); }, 900);
+              setTimeout(() => { setState('dance', ANIM.dance.total * 2); say('오늘 할 일을 전부 끝냈어요! 도토리 바구니가 가득해요!', 6000, { noTalk: true }); }, 900);
             } else say(pick(['도토리 하나 모았어요!', '잘했어요! 하나 끝!', '체크 완료! 헤헤.']), 2600, { noTalk: true });
           });
         } else {
@@ -1043,7 +1053,7 @@
       case 'added':
         setState('happy', 1.6); fx('✎'); say(pick(['기억해 뒀어요!', '새 일정 꼭 기억할게요.', '달력에 콕 적었어요!']), 2400, { noTalk: true });
         break;
-      case 'edited': setState('happy', 1.2); break;
+      case 'edited': setState('happy', ANIM.happy.total); break;
       case 'deleted': setState('look', 1.6); say('안녕, 일정아~', 2000, { noTalk: true }); break;
       case 'moved': movingJump = true; dir = flip ? -1 : 1; setState('crouch', 0.12); landMsg = '옮겼어요!'; break;
       case 'copied': setState('happy', 1.4); fx('🌰'); setTimeout(() => fx('🌰'), 200); say('똑같은 일정 하나 더!', 2200, { noTalk: true }); break;
