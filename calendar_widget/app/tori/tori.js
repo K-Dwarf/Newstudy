@@ -4,7 +4,29 @@
 (function () {
   'use strict';
   const C = window.cal;
-  const FRAMES = 'walk_a walk_b walk_c walk_d walk_e walk_f walk_g walk_h idle blink look stretch sit sleep happy held talk crouch jump special'.split(' ');
+  const FRAMES = 'walk_a walk_b walk_c walk_d walk_e walk_f walk_g walk_h idle blink look sit sleep happy crouch special'.split(' ')
+    .concat(...['dance:abcdefgh', 'shy:abcd', 'kiss:abcd', 'yawn:abcd', 'wave:abcd', 'dangle:abc', 'leap:abc', 'kick:ab']
+      .map((g) => { const [n, cs] = g.split(':'); return [...cs].map((c) => n + '_' + c); }));
+  // 여러 장짜리 동작: [그림, 초] 순서. loop 가 아니면 마지막 그림에서 멈춤
+  const seq = (name, str, loop) => {
+    const list = str.split(' ').map((v) => { const [c, d] = v.split(':'); return [c.length > 1 ? c : name + '_' + c, +d]; });
+    return { list, loop, total: list.reduce((a, b) => a + b[1], 0) };
+  };
+  const ANIM = {
+    dance: seq('dance', 'a:.14 b:.14 c:.14 d:.14 e:.14 f:.14 g:.14 h:.14', true),
+    shy: seq('shy', 'a:.18 b:.32 c:.16 d:.32 a:.16 b:.32 c:.16 d:.32 a:.2'),
+    kiss: seq('kiss', 'a:.36 b:.12 c:.8 b:.12 d:.3'),
+    stretch: seq('yawn', 'a:.35 b:.25 c:.85 b:.2 d:.35'),
+    talk: seq('wave', 'a:.16 b:.16 c:.16 b:.16 c:.16 b:.16 c:.16 d:.2 idle:.2'),
+    dangle: seq('dangle', 'a:.14 b:.1 c:.14 b:.1', true),
+    kick: seq('kick', 'a:.24 sit:.16 b:.24 sit:.16 a:.24 sit:.16 b:.24 sit:.16'),
+  };
+  function frameAt(a, sec) {
+    if (a.loop) sec %= a.total;
+    for (const [n, d] of a.list) { if (sec < d) return n; sec -= d; }
+    return a.list[a.list.length - 1][0];
+  }
+  const leapFrame = (k) => k < 0.25 ? 'leap_a' : k < 0.72 ? 'leap_b' : 'leap_c';
   const SIZES = { s: [84, 63, 34], m: [104, 78, 40], l: [132, 99, 48] }; // 그림 너비, 높이, 길 높이
   const MW = 100, MH = 75; // 투명 부분 판정용 마스크 해상도
   const GRAV = 1500;
@@ -31,7 +53,7 @@
   let TW = 104, TH = 78, LANE = 40;
   let x = 40, y = 0, vx = 0, vy = 0;
   let st = 'idle', stT = 0, stDur = 3, dir = 1, flip = false, frame = 'idle';
-  let walkT = 0, fxT = 0, lift = 0, scaleY = 1, nextBlink = 3, turnSeconds = 2, hopAt = Infinity, movingJump = false;
+  let walkT = 0, fxT = 0, lift = 0, scaleY = 1, tilt = 0, nextBlink = 3, nextKick = 4, turnSeconds = 2, hopAt = Infinity, movingJump = false;
   let previousAction = null, landMsg = null, lastAct = Date.now(), lastMumble = 0;
   let focus = null; // { phase: 'focus'|'break', end, breakMin }
   let chatOpen = false, thinking = false;
@@ -56,14 +78,14 @@
   const roomBtn = document.getElementById('toriRoomBtn');
 
   // ---------- 그림 ----------
-  let alpha = {}, topOf = {}, outfitPath = '', requested = '';
+  let alpha = {}, topOf = {}, pics = [], outfitPath = '', requested = '';
   function loadFrames(outfit) {
     if (requested === outfit) return Promise.resolve();
     requested = outfit;
     const prefix = 'tori/sprites/' + outfit + '/';
-    const masks = {}, tops = {};
+    const masks = {}, tops = {}, loaded = [];
     return Promise.all(FRAMES.map((n) => new Promise((res, rej) => {
-      const im = new Image();
+      const im = new Image(); loaded.push(im);
       im.onload = () => {
         const c = document.createElement('canvas'); c.width = MW; c.height = MH;
         const g = c.getContext('2d'); g.drawImage(im, 0, 0, MW, MH);
@@ -76,7 +98,8 @@
       im.src = prefix + n + '.png';
     }))).then(() => {
       if (requested !== outfit) return;
-      alpha = masks; topOf = tops; outfitPath = prefix; img.src = prefix + frame + '.png';
+      alpha = masks; topOf = tops; pics = loaded; outfitPath = prefix; // pics: 그림을 바꿀 때 다시 읽느라 깜빡이지 않게 붙잡아 둠
+      img.src = prefix + frame + '.png';
     }).catch(() => { if (requested === outfit && outfit !== 'winter') { requested = ''; return loadFrames('winter'); } });
   }
   function setFrame(n) { if (n !== frame) { frame = n; if (outfitPath) img.src = outfitPath + n + '.png'; } }
@@ -84,6 +107,7 @@
     if (s !== 'ride' && ride) { ride = null; sz = 1; }
     if (s !== 'hop' && hop) { if (hop.name == null) perch = null; hop = null; }
     if (s !== 'go' && go) go = null;
+    if (s === 'sit') nextKick = rand(2.5, 6);
     st = s; stT = 0; stDur = dur || 3;
   }
 
@@ -317,7 +341,7 @@
         if (Math.random() < 0.3) say(night() ? '밤하늘에 별이 떴어요.' : pick(WINDOW_LINES[R.season] || WINDOW_LINES.winter), 3000, { noTalk: true });
       });
     } else if (action === 'rug') {
-      goTo(R.spot('rug').x + rand(-TW * 0.4, TW * 0.4), rand(0.45, 0.75), () => play(pick(['sit', 'stretch', 'dance', 'idle'])));
+      goTo(R.spot('rug').x + rand(-TW * 0.4, TW * 0.4), rand(0.45, 0.75), () => play(pick(['sit', 'stretch', 'dance', 'shy', 'idle'])));
     }
   }
   function play(action) {
@@ -338,7 +362,7 @@
       lastMumble = Date.now();
       setState('idle', 2); say(pick(MUMBLE[info.appearance.outfit].concat(LINES.slice(0, 2 + (info.level?.level || 1)))));
     } else {
-      const dur = { idle: rand(2, 4), sit: rand(6, 14), sleep: rand(25, 60), look: 2.4, stretch: 2, dance: 3.36 };
+      const dur = { idle: rand(2, 4), sit: rand(6, 14), sleep: rand(25, 60), look: 2.4, stretch: ANIM.stretch.total, dance: 3.36, shy: ANIM.shy.total, kiss: ANIM.kiss.total };
       setState(action, dur[action] || 2);
     }
   }
@@ -348,7 +372,7 @@
     if (watching) return setState('look', 1.5);
     const busySoon = !!badge && !badge.classList.contains('hidden');
     const weights = {
-      walk: 22, skip: 8, jump: 6, dance: 4, stretch: 8, look: busySoon ? 20 : 8, special: 5, follow: 5,
+      walk: 22, skip: 8, jump: 6, dance: 3, shy: 4, kiss: 1, stretch: 8, look: busySoon ? 20 : 8, special: 5, follow: 5,
       sit: ongoing() ? 26 : 14, idle: 10, talk: 3, sleep: Date.now() - lastAct > 5 * 60 * 1000 ? 18 : 2,
       ride: barsNow().length ? 9 : 0,
     };
@@ -435,7 +459,7 @@
         if (!v) { rd.phase = 'down'; rd.t = 0; rd.dur = 0.5; rd.from = { x, y }; rd.to = { x: clamp(x, minX(), maxX()), y: floorY() }; return; }
         rd.to.y = rideY(v.r);
       }
-      setFrame(k < 0.15 ? 'crouch' : 'jump');
+      setFrame(k < 0.15 ? 'crouch' : leapFrame(k));
       x = rd.from.x + (rd.to.x - rd.from.x) * k;
       const peak = Math.min(rd.from.y, rd.to.y) - TH * 0.35;
       y = (1 - k) * (1 - k) * rd.from.y + 2 * (1 - k) * k * peak + k * k * rd.to.y;
@@ -484,8 +508,8 @@
     raf = 0;
     if (!enabled || document.hidden) return;
     const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
-    stT += dt;
-    lift = 0; scaleY = 1;
+    const stPrev = stT; stT += dt;
+    lift = 0; scaleY = 1; tilt = 0;
     const t = Math.min(1, stT / stDur);
     if (!ride) ks = hop ? hop.k0 + (hop.k1 - hop.k0) * Math.min(1, hop.t / hop.dur) : perch ? PERCH_K : dscale();
     if (R.on && now - skyAt > 66) { skyAt = now; R.drawSky(now); }
@@ -525,7 +549,7 @@
         break;
       case 'crouch': setFrame('crouch'); if (t === 1) setState('jump', 0.52); break;
       case 'jump':
-        setFrame('jump');
+        setFrame(leapFrame(t));
         lift = 4 * t * (1 - t) * TH * 0.55;
         scaleY += 0.05 * Math.cos(Math.PI * t);
         if (movingJump) x = clamp(x + dir * speed() * dt, minX(), maxX());
@@ -543,25 +567,42 @@
         }
         break;
       case 'dance': {
-        const beat = stT / 0.28;
-        setFrame(['talk', 'happy', 'jump', 'happy'][Math.floor(beat) % 4]);
-        lift = Math.abs(Math.sin(beat * Math.PI)) * TH * 0.15;
-        flip = Math.floor(beat / 2) % 2 === 1;
+        setFrame(frameAt(ANIM.dance, stT));
+        const beat = stT / 0.56; // 네 장 = 한쪽으로 한 번
+        lift = Math.abs(Math.sin(beat * Math.PI)) * TH * 0.05;
+        tilt = Math.sin(beat * Math.PI) * 3;
         if (t === 1) setState('idle', 2);
         break;
       }
+      case 'shy':
+        setFrame(frameAt(ANIM.shy, stT));
+        tilt = { shy_b: -5, shy_d: 5 }[frame] || 0;
+        if (t === 1) setState(thinking ? 'think' : 'idle', 2);
+        break;
+      case 'kiss':
+        setFrame(frameAt(ANIM.kiss, stT));
+        [0.5, 0.75, 1].forEach((at) => { if (stPrev < at && stT >= at) fx('♥'); });
+        if (frame === 'kiss_c') lift = Math.sin(Math.PI * clamp((stT - 0.48) / 0.8, 0, 1)) * TH * 0.07;
+        if (t === 1) setState(thinking ? 'think' : 'idle', 2);
+        break;
       case 'look': case 'stretch': case 'special': case 'talk': case 'happy':
-        setFrame(st);
+        setFrame(ANIM[st] ? frameAt(ANIM[st], stT) : st);
         if (st === 'look' && watching && lastMouse) flip = lastMouse.x < x + TW / 2;
         else if (st === 'look' && previousAction === 'look') flip = t > 0.5;
         if (st === 'happy') lift = Math.abs(Math.sin(t * Math.PI * 3)) * TH * 0.1 * (1 - t);
-        if (st === 'stretch') scaleY += 0.035 * Math.sin(Math.PI * t);
+        if (frame === 'yawn_c') scaleY += 0.04 * Math.sin(Math.PI * clamp((stT - 0.6) / 0.85, 0, 1));
         if (t === 1) setState(thinking ? 'think' : 'idle', 2);
         break;
-      case 'sit': setFrame('sit'); if (t === 1) { flip = false; setState('idle', 1); } break;
+      case 'sit':
+        // 앉아 있을 때 가끔 발을 까딱까딱
+        nextKick -= dt;
+        setFrame(nextKick <= 0 ? frameAt(ANIM.kick, -nextKick) : 'sit');
+        if (nextKick <= -ANIM.kick.total) nextKick = rand(6, 14);
+        if (t === 1) { flip = false; setState('idle', 1); } break;
       case 'focus': setFrame('sit'); break;
       case 'sleep':
         flip = false; setFrame('sleep');
+        scaleY += 0.025 * Math.sin(now / 570); // 새근새근
         fxT += dt; if (fxT > 1.6) { fxT = 0; fx('z', 'z'); }
         if (t === 1) setState('idle', 2);
         break;
@@ -584,7 +625,7 @@
         if (!hop) { setState('idle', 1); break; }
         hop.t += dt;
         const k = Math.min(1, hop.t / hop.dur);
-        setFrame(k < 0.15 ? 'crouch' : 'jump');
+        setFrame(k < 0.15 ? 'crouch' : leapFrame(k));
         const peak = Math.min(hop.from.y, hop.to.y) - TH * 0.28;
         x = hop.from.x + (hop.to.x - hop.from.x) * k;
         y = (1 - k) * (1 - k) * hop.from.y + 2 * (1 - k) * k * peak + k * k * hop.to.y;
@@ -594,10 +635,13 @@
         }
         break;
       }
-      case 'held': setFrame('held'); break;
+      case 'held': // 처음엔 버둥버둥, 곧 얌전히 매달림
+        setFrame(stT < 1.44 ? frameAt(ANIM.dangle, stT) : 'dangle_b');
+        tilt = Math.sin(now / 160) * (stT < 1.44 ? 5 : 2.5);
+        break;
       case 'think': setFrame(stT % 3 < 1.5 ? 'look' : 'idle'); break;
       case 'fall':
-        setFrame('held');
+        setFrame(frameAt(ANIM.dangle, stT));
         const feetBefore = y + TH;
         vy += GRAV * dt; x += vx * dt; y += vy * dt;
         if (x < minX()) { x = minX(); vx = -vx * 0.5; }
@@ -623,7 +667,7 @@
     if (st === 'held' && R.on) depth = clamp(R.depthOf(y + TH), 0, 1);
 
     body.style.transform = `translate(${x}px, ${y}px)`;
-    img.style.transform = `translateY(${-lift}px) scale(${(flip ? -1 : 1) * K() / scaleY}, ${scaleY * K()})`;
+    img.style.transform = `translateY(${-lift}px) rotate(${tilt}deg) scale(${(flip ? -1 : 1) * K() / scaleY}, ${scaleY * K()})`;
     drawShadow();
     tickTimers();
     placeBubble();
@@ -736,7 +780,8 @@
     if (st === 'sleep') { setState('idle', 2); say('으음… 깼어요. 헤헤.'); return; }
     if (st === 'focus') { fx('♥'); return; }
     saveInfo({ pats: (info.pats || 0) + 1 });
-    if (Math.random() < 0.3 && !thinking) play('jump'); else setState('happy', 1.6);
+    const roll = Math.random();
+    if (roll < 0.2 && !thinking) play('jump'); else if (roll < 0.35) play('kiss'); else if (roll < 0.75) play('shy'); else setState('happy', 1.6);
     fx('♥'); setTimeout(() => fx('♥'), 250);
   }
 
@@ -856,6 +901,9 @@
   function askMenu(mx, my) {
     showMenu(mx, my, [
       { label: '💃 춤추기', fn: () => play('dance') },
+      { label: '🥰 애교 부리기', fn: () => play('shy') },
+      { label: '💗 하트 날리기', fn: () => play('kiss') },
+      { label: '🙆 기지개 켜기', fn: () => play('stretch') },
       { label: '⤴ 점프', fn: () => play('jump') },
       { label: '✨ 계절 놀이', fn: () => play('special') },
       { label: '🚶 산책', fn: () => play('walk') },
