@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   const C = window.cal;
-  const FRAMES = 'walk_a walk_b walk_c walk_d idle blink look stretch sit sleep happy held talk crouch jump special'.split(' ');
+  const FRAMES = 'walk_a walk_b walk_c walk_d walk_e walk_f walk_g walk_h idle blink look stretch sit sleep happy held talk crouch jump special'.split(' ');
   const SIZES = { s: [84, 63, 34], m: [104, 78, 40], l: [132, 99, 48] }; // 그림 너비, 높이, 길 높이
   const MW = 100, MH = 75; // 투명 부분 판정용 마스크 해상도
   const GRAV = 1500;
@@ -470,7 +470,7 @@
       }
       dir = Math.sign(target - cx); flip = dir < 0;
       walkT += dt;
-      setFrame(FRAMES[Math.floor(walkT / 0.16) % 4]);
+      setFrame(FRAMES[Math.floor(walkT / 0.08) % 8]);
       lift = 1 * Math.pow(Math.sin(Math.PI * walkT / 0.32), 2);
       x = clamp(x + dir * speed() * RIDE_SZ * dt, rideX(minCx), rideX(maxCx));
     } else { // sit: 진행 중 일정이면 앉고, 아니면 두리번
@@ -515,7 +515,7 @@
         break;
       case 'walk':
         walkT += dt;
-        setFrame(FRAMES[Math.floor(walkT / 0.14) % 4]);
+        setFrame(FRAMES[Math.floor(walkT / 0.07) % 8]);
         lift = 1.2 * Math.pow(Math.sin(Math.PI * walkT / 0.28), 2);
         x += dir * speed() * dt;
         if (R.on) depth += clamp(tDepth - depth, -0.3 * dt, 0.3 * dt);
@@ -573,7 +573,7 @@
         if (Math.abs(dx) < 4 && Math.abs(go.depth - depth) < 0.03) { const fn = go.then; go = null; setFrame('idle'); fn(); break; }
         if (Math.abs(dx) >= 4) {
           dir = Math.sign(dx); flip = dir < 0; walkT += dt;
-          setFrame(FRAMES[Math.floor(walkT / 0.14) % 4]);
+          setFrame(FRAMES[Math.floor(walkT / 0.07) % 8]);
           lift = 1.2 * Math.pow(Math.sin(Math.PI * walkT / 0.28), 2);
           x = clamp(x + dir * Math.min(Math.abs(dx), speed() * dt), minX(), maxX());
         } else setFrame('idle');
